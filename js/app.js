@@ -15,6 +15,8 @@ import * as WakeLock from "./wakelock.js";
 import { callPhrase } from "./calls.js";
 import { GAME_TYPES } from "./patterns.js";
 import * as Patterns from "./pattern-store.js";
+import * as Github from "./github.js";
+import * as Sync from "./pattern-sync.js";
 import { showConfirm } from "./ui/render.js";
 import { renderSetup } from "./ui/setup-view.js";
 import { renderCaller } from "./ui/caller-view.js";
@@ -36,6 +38,7 @@ const ui = {
   updateMessage: "",
   picker: false, // 75-ball pattern library open (setup screen)
   editor: null, // { id, name, cells: bool[5][5], crazy, error } while designing a pattern
+  sync: { state: "idle", kind: null, status: null, at: null }, // custom-pattern sync status
 };
 
 const emptyCells = () => Array.from({ length: 5 }, () => new Array(5).fill(false));
@@ -320,6 +323,23 @@ const app = {
     persistAndRender();
   },
 
+  // ---- custom pattern sync (GitHub) ----
+  connectSync(token) {
+    if (!token.trim()) return;
+    Github.saveConfig({ token });
+    runSync();
+  },
+  disconnectSync() {
+    showConfirm(t("syncDisconnectConfirm"), () => {
+      Github.saveConfig({ token: "" });
+      ui.sync = { state: "idle", kind: null, status: null, at: null };
+      render();
+    });
+  },
+  syncNow() {
+    runSync();
+  },
+
   async checkForUpdate() {
     ui.updateMessage = t("checkingForUpdate");
     render();
@@ -337,6 +357,30 @@ const app = {
     render();
   },
 };
+
+// Syncs custom patterns in the background. Never blocks calling; a
+// failure only shows in the sync card on the setup screen.
+function runSync() {
+  if (!Github.hasConfig(Github.loadConfig())) return;
+  ui.sync = { ...ui.sync, state: "syncing" };
+  renderIfSafe();
+  Sync.requestSync((result) => {
+    ui.sync = result.ok
+      ? { state: "ok", kind: null, status: null, at: new Date() }
+      : { ...ui.sync, state: "error", kind: result.kind, status: result.status ?? null };
+    renderIfSafe();
+  });
+}
+
+// Re-render for background updates, but never while someone is typing (a
+// re-render would drop focus from the text field).
+function renderIfSafe() {
+  const a = document.activeElement;
+  if (a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT")) return;
+  render();
+}
+
+Patterns.onLocalChange(runSync);
 
 function finishGame() {
   stopAuto();
@@ -381,6 +425,11 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("pointerdown", () => WakeLock.acquire(), { passive: true });
 
 render();
+runSync();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") runSync();
+});
+window.addEventListener("online", runSync);
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {

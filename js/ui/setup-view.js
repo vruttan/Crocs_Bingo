@@ -8,6 +8,7 @@ import { GAME_TYPES, TYPE_IDS, LIBRARY, PATTERN_GROUPS, rotations } from "../pat
 import * as Patterns from "../pattern-store.js";
 import { nextGameNumber, typeConfig } from "../state.js";
 import { settingsPanel } from "./settings-panel.js";
+import * as Github from "../github.js";
 
 export function renderSetup(root, state, app, ui) {
   const n = nextGameNumber(state);
@@ -61,6 +62,7 @@ export function renderSetup(root, state, app, ui) {
       ]),
       el("div", { class: "setup-col" }, [
         settingsPanel(app),
+        syncCard(app, ui.sync),
         el("section", { class: "card" }, [
           el("p", { class: "muted small", text: t("keyboardHint") }),
           el("button", { class: "secondary", type: "button", text: t("getLatestVersion"), onclick: () => app.checkForUpdate() }),
@@ -213,6 +215,38 @@ function editorOverlay(ed, app) {
         el("button", { class: "secondary", type: "button", text: t("cancel"), onclick: () => app.cancelEditor() }),
         el("button", { class: "primary", type: "button", text: t("save"), onclick: () => app.saveEditor() }),
       ]),
+    ]),
+  ]);
+}
+
+// Custom-pattern sync: token entry when not connected, status + actions
+// when connected.
+function syncCard(app, sync) {
+  const repo = `${Github.OWNER}/${Github.REPO}`;
+  const connected = Github.hasConfig(Github.loadConfig());
+  if (!connected) {
+    const input = el("input", { type: "password", class: "token-input", placeholder: t("syncTokenLabel"), autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+    return el("section", { class: "card" }, [
+      el("h2", { text: t("syncTitle") }),
+      el("p", { class: "muted small", text: t("syncIntro", { repo }) }),
+      el("p", { class: "muted small", text: t("syncTokenHelp", { repo }) }),
+      el("div", { class: "token-row" }, [input, el("button", { class: "primary", type: "button", text: t("syncConnect"), onclick: () => app.connectSync(input.value) })]),
+    ]);
+  }
+  let status;
+  if (sync.state === "syncing") status = el("p", { class: "sync-status", text: t("syncing") });
+  else if (sync.state === "error") status = el("p", { class: "sync-status warn", text: t(`syncErr_${sync.kind}`, { repo, status: sync.status ?? "?" }) });
+  else if (sync.at) {
+    const time = sync.at.toLocaleTimeString(getLanguage() === "es" ? "es-ES" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+    status = el("p", { class: "sync-status ok", text: `✓ ${t("syncedAt", { time })}` });
+  }
+  return el("section", { class: "card" }, [
+    el("h2", { text: t("syncTitle") }),
+    el("p", { class: "muted small", text: t("syncConnected", { repo }) }),
+    status,
+    el("div", { class: "row-actions start" }, [
+      el("button", { class: "secondary", type: "button", disabled: sync.state === "syncing", text: t("syncNow"), onclick: () => app.syncNow() }),
+      el("button", { class: "secondary", type: "button", text: t("syncDisconnect"), onclick: () => app.disconnectSync() }),
     ]),
   ]);
 }

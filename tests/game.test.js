@@ -269,6 +269,86 @@ test("75-ball keeps the caller's pattern order; 90-ball keeps standard order", (
   });
 }
 
+// ---- pattern sync (fake GitHub + fake per-iPad stores) ----
+{
+  const Sync = await import("../js/pattern-sync.js");
+  const rec = (id, updatedAt, extra = {}) => ({ id, name: id, rows: ["#....", ".....", ".....", ".....", "....."], crazy: false, createdAt: 1, updatedAt, ...extra });
+
+  test("merge: newest change wins per pattern, tombstones win when newer", () => {
+    const local = [rec("a", 5), rec("b", 1), rec("c", 9, { deleted: true })];
+    const remote = [rec("a", 3, { name: "old" }), rec("b", 2, { name: "new" }), rec("c", 4), rec("d", 1)];
+    const m = Object.fromEntries(Sync.mergePatterns(local, remote).map((p) => [p.id, p]));
+    assert(Object.keys(m).length === 4, "union of ids");
+    assert(m.a.name === "a" && m.b.name === "new" && m.c.deleted && m.d, "per-id last-writer-wins");
+    const tie = Sync.mergePatterns([rec("x", 7, { name: "L" })], [rec("x", 7, { name: "R" })]);
+    assert(tie[0].name === "R", "tie -> remote, so devices converge");
+  });
+
+  // A fake repo with sha versioning, and fake iPads each with their own list.
+  function fakeRepo() {
+    const repo = { sha: null, data: null, writes: 0, conflictOnce: false };
+    const G = {
+      hasConfig: () => true,
+      async getJson() {
+        return { ok: true, sha: repo.sha, data: repo.data && JSON.parse(JSON.stringify(repo.data)) };
+      },
+      async putJson(_c, _p, data, sha) {
+        if (repo.conflictOnce) {
+          repo.conflictOnce = false;
+          repo.sha = "other-" + Math.random();
+          return { ok: false, kind: "conflict" };
+        }
+        if (sha !== repo.sha) return { ok: false, kind: "conflict" };
+        repo.data = JSON.parse(JSON.stringify(data));
+        repo.sha = "v" + ++repo.writes;
+        return { ok: true, sha: repo.sha };
+      },
+    };
+    return { repo, G };
+  }
+  const fakeIpad = (records = []) => {
+    let list = records;
+    return { allRecords: () => list.map((p) => ({ ...p })), replaceAll: (r) => (list = r.map((p) => ({ ...p }))), list: () => list };
+  };
+  const ids = (ipad) => ipad.list().filter((p) => !p.deleted).map((p) => p.id).sort().join();
+
+  // Tests below are async; collect and await them before reporting.
+  globalThis.__asyncTests = [
+    (async () => {
+      const { repo, G } = fakeRepo();
+      const ipadA = fakeIpad([rec("printer", 10)]);
+      const ipadB = fakeIpad([rec("house", 20)]);
+      let r = await Sync.syncPatterns({}, { Github: G, Patterns: ipadA });
+      assert(r.ok && repo.writes === 1, "first sync creates the file");
+      r = await Sync.syncPatterns({}, { Github: G, Patterns: ipadB });
+      assert(r.ok && r.changedLocal && ids(ipadB) === "house,printer", "B receives A's pattern and uploads its own");
+      r = await Sync.syncPatterns({}, { Github: G, Patterns: ipadA });
+      assert(r.ok && ids(ipadA) === "house,printer", "A receives B's pattern");
+      const writes = repo.writes;
+      r = await Sync.syncPatterns({}, { Github: G, Patterns: ipadA });
+      assert(r.ok && !r.changedLocal && repo.writes === writes, "nothing to do -> no write");
+      // delete on B propagates to A
+      ipadB.replaceAll(ipadB.list().map((p) => (p.id === "printer" ? { ...p, deleted: true, updatedAt: 99 } : p)));
+      await Sync.syncPatterns({}, { Github: G, Patterns: ipadB });
+      await Sync.syncPatterns({}, { Github: G, Patterns: ipadA });
+      assert(ids(ipadA) === "house", "delete synced");
+      // a concurrent write from another iPad: retry and still succeed
+      repo.conflictOnce = true;
+      ipadA.replaceAll([...ipadA.list(), rec("bowtie2", 120)]);
+      r = await Sync.syncPatterns({}, { Github: G, Patterns: ipadA });
+      assert(r.ok && repo.data.patterns.some((p) => p.id === "bowtie2"), "conflict retried");
+      // errors are passed through untouched
+      const bad = { ...G, getJson: async () => ({ ok: false, kind: "auth" }) };
+      r = await Sync.syncPatterns({}, { Github: bad, Patterns: ipadA });
+      assert(!r.ok && r.kind === "auth", "auth error surfaced");
+      r = await Sync.syncPatterns({}, { Github: { ...G, hasConfig: () => false }, Patterns: ipadA });
+      assert(!r.ok && r.kind === "unconfigured", "unconfigured");
+      passCount++;
+    })().catch((e) => failures.push(`pattern sync between iPads: ${e.message}`)),
+  ];
+}
+await Promise.all(globalThis.__asyncTests || []);
+
 if (failures.length) {
   console.error(`${failures.length} failed, ${passCount} passed`);
   for (const f of failures) console.error("  ✗ " + f);

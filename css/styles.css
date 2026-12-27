@@ -610,3 +610,10 @@ input[type="range"] { flex: 1; accent-color: var(--lime); }
 .editor-cell.on { background: var(--lime); border-color: var(--lime); }
 .editor-cell.free { background: var(--red); border-color: var(--red); color: #fff; opacity: 1; }
 .editor-side { flex: 1 1 220px; display: flex; flex-direction: column; gap: 12px; }
+
+/* Pattern sync card */
+.token-row { display: flex; gap: 10px; }
+.token-input { flex: 1; font-family: ui-monospace, Menlo, monospace; }
+.sync-status { font-weight: 700; margin: 8px 0; }
+.sync-status.ok { color: var(--lime); }
+.row-actions.start { justify-content: flex-start; margin-top: 8px; }

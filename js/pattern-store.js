@@ -3,8 +3,9 @@
 // get a stage's name and diagram masks whether it's built-in or custom.
 //
 // Deleting a custom pattern only hides it from the library: its record is
-// kept so games already played (or in progress) with it still show its name
-// and diagram.
+// kept (a tombstone) so games already played still show its name and
+// diagram, and so the delete syncs to other iPads (pattern-sync.js).
+// Every change stamps `updatedAt`, which is what sync merges on.
 
 import { LIBRARY_BY_ID, mask as parseMask, rotations } from "./patterns.js";
 
@@ -45,11 +46,24 @@ export function saveCustom({ id, name, cells, crazy }) {
   const grid = cells.map((row, r) => row.map((on, c) => Boolean(on) && !(r === FREE[0] && c === FREE[1])));
   if (!grid.flat().some(Boolean)) return null;
   const rows = grid.map((row) => row.map((on) => (on ? "#" : ".")).join(""));
-  const record = { id: id || `custom-${Date.now().toString(36)}`, name: name.trim() || "", rows, crazy: Boolean(crazy) };
+  const now = Date.now();
+  const existing = id && getCustom(id);
+  // Random suffix: two iPads creating a pattern in the same millisecond
+  // must not collide once their lists are merged.
+  const newId = () => `custom-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const record = {
+    id: id || newId(),
+    name: name.trim() || "",
+    rows,
+    crazy: Boolean(crazy),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
   const i = customs.findIndex((p) => p.id === record.id);
   if (i >= 0) customs[i] = record;
   else customs.push(record);
   persist();
+  notify();
   return record;
 }
 
@@ -57,7 +71,32 @@ export function deleteCustom(id) {
   const p = getCustom(id);
   if (!p) return;
   p.deleted = true;
+  p.updatedAt = Date.now();
   persist();
+  notify();
+}
+
+// ---- for pattern-sync.js ----
+
+// Every record, tombstones included.
+export function allRecords() {
+  return customs.map((p) => ({ ...p }));
+}
+
+// Replaces the local list with a merged one (does not notify: the change
+// came from sync, so it must not trigger another sync).
+export function replaceAll(records) {
+  customs = records.map((p) => ({ ...p }));
+  persist();
+}
+
+let listener = null;
+// Called after every local save/delete (app.js uses it to sync).
+export function onLocalChange(fn) {
+  listener = fn;
+}
+function notify() {
+  listener?.();
 }
 
 function customMasks(p) {
