@@ -13,6 +13,7 @@ import * as Settings from "./settings.js";
 import * as Speech from "./speech.js";
 import * as WakeLock from "./wakelock.js";
 import { callPhrase } from "./calls.js";
+import { GAME_TYPES } from "./patterns.js";
 import { showConfirm } from "./ui/render.js";
 import { renderSetup } from "./ui/setup-view.js";
 import { renderCaller } from "./ui/caller-view.js";
@@ -49,7 +50,7 @@ function say(text) {
 }
 
 function speakBall(n) {
-  return say(callPhrase(n, I18n.getLanguage(), Settings.get().nicknames));
+  return say(callPhrase(n, I18n.getLanguage(), Settings.get().nicknames, state.game.type));
 }
 
 function overlayOpen() {
@@ -82,14 +83,19 @@ const app = {
   },
 
   // ---- setup ----
+  setGameType(type) {
+    state.config.type = type;
+    persistAndRender();
+  },
   toggleStage(stage, on) {
-    const set = new Set(state.config.stages);
+    const cfg = Store.typeConfig(state);
+    const set = new Set(cfg.stages);
     on ? set.add(stage) : set.delete(stage);
-    state.config.stages = Game.ALL_STAGES.filter((s) => set.has(s));
+    cfg.stages = GAME_TYPES[state.config.type].stages.filter((s) => set.has(s));
     persistAndRender();
   },
   setPrize(stage, value) {
-    state.config.prizes[stage] = value;
+    Store.typeConfig(state).prizes[stage] = value;
     Store.save(state); // no re-render: keep focus in the text field
   },
   newSession() {
@@ -109,10 +115,11 @@ const app = {
   },
 
   startGame() {
-    if (state.config.stages.length === 0) return;
+    const cfg = Store.typeConfig(state);
+    if (cfg.stages.length === 0) return;
     Speech.unlock();
     WakeLock.acquire();
-    state.game = Game.createGame(Store.nextGameNumber(state), state.config.stages, state.config.prizes);
+    state.game = Game.createGame(Store.nextGameNumber(state), state.config.type, cfg.stages, cfg.prizes);
     state.phase = "playing";
     Object.assign(ui, { check: null, winner: false, menuOpen: false });
     persistAndRender();

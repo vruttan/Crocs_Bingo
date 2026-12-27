@@ -2,6 +2,7 @@
 // the Darts app).
 
 import { t, getLanguage } from "../i18n.js";
+import { PATTERN_MASKS, BINGO_LETTERS } from "../patterns.js";
 
 export function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
@@ -69,13 +70,49 @@ export function topBar(app, middle = []) {
   ]);
 }
 
-// 9 rows × 10 columns, the traditional 90-ball flashboard layout.
-export function boardNumbers() {
+// Flashboard layout. 90-ball: the traditional 9 rows × 10 columns.
+// 75-ball: one row per B-I-N-G-O letter, 15 numbers each, with the letter
+// as a row label.
+export function boardRows(type) {
   const rows = [];
-  for (let r = 0; r < 9; r++) {
-    const row = [];
-    for (let c = 1; c <= 10; c++) row.push(r * 10 + c);
-    rows.push(row);
+  if (type === "75") {
+    for (let r = 0; r < 5; r++) {
+      const numbers = [];
+      for (let c = 1; c <= 15; c++) numbers.push(r * 15 + c);
+      rows.push({ label: BINGO_LETTERS[r], numbers });
+    }
+  } else {
+    for (let r = 0; r < 9; r++) {
+      const numbers = [];
+      for (let c = 1; c <= 10; c++) numbers.push(r * 10 + c);
+      rows.push({ label: null, numbers });
+    }
   }
   return rows;
+}
+
+// Builds a flashboard-shaped grid. `cell(n)` returns the element for a
+// number; letter labels are added for 75-ball.
+export function boardGrid(type, cls, cell) {
+  const rows = boardRows(type);
+  const children = [];
+  for (const row of rows) {
+    if (row.label) children.push(el("div", { class: `row-label let-${row.label}`, text: row.label }));
+    for (const n of row.numbers) children.push(cell(n));
+  }
+  return el("div", { class: `${cls} type-${type}` }, children);
+}
+
+// 5×5 diagram of a 75-ball pattern (free centre square marked ★).
+export function patternDiagram(stage, cls = "") {
+  const mask = PATTERN_MASKS[stage];
+  if (!mask) return null;
+  const cells = [];
+  mask.forEach((row, r) =>
+    row.forEach((on, c) => {
+      const free = r === 2 && c === 2;
+      cells.push(el("div", { class: `pd-cell${on ? " on" : ""}${free ? " free" : ""}`, text: free ? "★" : "" }));
+    })
+  );
+  return el("div", { class: `pattern-diagram ${cls}${stage === "anyLine" ? " any-line" : ""}` }, cells);
 }

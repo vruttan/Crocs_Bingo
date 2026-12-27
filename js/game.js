@@ -1,4 +1,4 @@
-// Pure, DOM-free 90-ball bingo game engine. This is the algorithmic core of
+// Pure, DOM-free bingo game engine (90-ball and 75-ball). This is the algorithmic core of
 // the app (the bingo equivalent of the Darts app's bracket.js): every
 // mutation of a game goes through the functions here.
 //
@@ -8,24 +8,27 @@
 // already holds the future order), and makes undo exact: taking a ball back
 // and calling again yields the same ball.
 //
-// A 90-ball game is played for a sequence of prizes ("stages"), normally
-// One Line → Two Lines → Full House. Each stage may have several winners
+// A game is played for a sequence of prizes ("stages", see patterns.js):
+// e.g. One Line → Two Lines → Full House for 90-ball, or patterns such as
+// Four Corners → Full Card for 75-ball. Each stage may have several winners
 // (a shared prize) before the caller moves on.
 
 import { shuffle, range } from "./util.js";
+import { GAME_TYPES } from "./patterns.js";
 
-export const TOTAL_BALLS = 90;
-export const ALL_STAGES = ["oneLine", "twoLines", "fullHouse"];
-
-export function createGame(number, stages, prizes = {}, rand) {
-  const chosen = ALL_STAGES.filter((s) => stages.includes(s));
+export function createGame(number, type, stages, prizes = {}, rand) {
+  const def = GAME_TYPES[type];
+  if (!def) throw new Error(`createGame: unknown game type ${type}`);
+  const chosen = def.stages.filter((s) => stages.includes(s));
   if (chosen.length === 0) throw new Error("createGame: at least one stage is required");
   return {
     number,
+    type,
+    total: def.total,
     stages: chosen,
     prizes: Object.fromEntries(chosen.map((s) => [s, prizes[s] || ""])),
     stageIndex: 0,
-    order: shuffle(range(1, TOTAL_BALLS), rand),
+    order: shuffle(range(1, def.total), rand),
     drawnCount: 0,
     winners: [], // { stage, ballCount, number, note }
     status: "playing", // playing -> complete
@@ -48,7 +51,7 @@ export function isCalled(game, n) {
 }
 
 export function remaining(game) {
-  return TOTAL_BALLS - game.drawnCount;
+  return game.total - game.drawnCount;
 }
 
 export function currentStage(game) {
@@ -60,7 +63,7 @@ export function nextStage(game) {
 }
 
 export function canDraw(game) {
-  return game.status === "playing" && game.drawnCount < TOTAL_BALLS;
+  return game.status === "playing" && game.drawnCount < game.total;
 }
 
 // Returns the ball drawn, or null when no ball can be drawn.
@@ -139,6 +142,7 @@ export function finishGame(game) {
 export function summarize(game) {
   return {
     number: game.number,
+    type: game.type,
     stages: game.stages.slice(),
     prizes: { ...game.prizes },
     calls: calledNumbers(game),

@@ -1,8 +1,11 @@
 // What the caller says for each ball. Pure (no DOM, no i18n import) so it
 // can be tested under Node; the language is passed in.
 //
-// Traditional British 90-ball nicknames exist only in English. Spanish calls
-// use the digit-by-digit style ("dos, dos… veintidós").
+// Traditional British 90-ball nicknames exist only in English. Spanish
+// 90-ball calls use the digit-by-digit style ("dos, dos… veintidós").
+// 75-ball calls are American style: column letter then number ("B… 7").
+
+import { letterFor } from "./patterns.js";
 
 export const NICKNAMES_EN = [
   null,
@@ -98,15 +101,16 @@ export const NICKNAMES_EN = [
   "Top of the shop",
 ];
 
-// Nickname to show on screen, or null.
-export function displayNickname(n, lang, useNicknames) {
-  if (lang !== "en" || !useNicknames) return null;
+// Nickname to show on screen, or null. 90-ball English only.
+export function displayNickname(n, lang, useNicknames, type = "90") {
+  if (type !== "90" || lang !== "en" || !useNicknames) return null;
   return NICKNAMES_EN[n] ?? null;
 }
 
 // Text handed to speech synthesis. Digits are left as numerals so the
 // chosen voice pronounces them natively in its own language.
-export function callPhrase(n, lang, useNicknames) {
+export function callPhrase(n, lang, useNicknames, type = "90") {
+  if (type === "75") return `${letterFor(n)}… ${n}.`;
   const digits = String(n).split("").join(", ");
   if (lang === "es") {
     return n < 10 ? `Solo el ${n}.` : `${digits}… ${n}.`;

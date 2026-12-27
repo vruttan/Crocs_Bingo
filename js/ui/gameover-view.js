@@ -1,6 +1,6 @@
 // End-of-game summary: winners per prize and the final board.
 
-import { el, mount, topBar, boardNumbers } from "./render.js";
+import { el, mount, topBar, boardGrid } from "./render.js";
 import { t, stageName } from "../i18n.js";
 import * as Game from "../game.js";
 import { nextGameNumber } from "../state.js";
@@ -29,6 +29,7 @@ export function renderGameOver(root, state, app) {
     el("main", { class: "gameover" }, [
       el("section", { class: "card" }, [
         el("h1", { text: t("gameOverTitle", { n: g.number }) }),
+        el("p", { class: "muted", text: t(`type_${g.type}`) }),
         el("p", { class: "muted", text: t("ballsCalled", { n: g.drawnCount }) }),
         ...rows,
         el("div", { class: "row-actions" }, [
@@ -36,13 +37,7 @@ export function renderGameOver(root, state, app) {
           el("button", { class: "primary huge", type: "button", text: t("startGame", { n }), onclick: () => app.startGame() }),
         ]),
       ]),
-      el(
-        "section",
-        { class: "board mini" },
-        boardNumbers()
-          .flat()
-          .map((num) => el("div", { class: `cell${calledSet.has(num) ? " called" : ""}`, text: num }))
-      ),
+      boardGrid(g.type, "board mini", (num) => el("div", { class: `cell${calledSet.has(num) ? " called" : ""}`, text: num })),
     ]),
   ]);
   mount(root, page);

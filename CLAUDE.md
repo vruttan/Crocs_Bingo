@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A static, offline-first PWA bingo caller (UK 90-ball) for Crocodiles, built on the same pattern as the sibling Darts app (`../Darts`): no build step, no framework, plain ES modules, cache-first service worker, hosted on GitHub Pages. It's used on an iPad that is AirPlay-mirrored to a TV, so the calling screen is a single landscape view sized in `vmin` units to be read from across a room.
+A static, offline-first PWA bingo caller (UK 90-ball and US 75-ball) for Crocodiles, built on the same pattern as the sibling Darts app (`../Darts`): no build step, no framework, plain ES modules, cache-first service worker, hosted on GitHub Pages. It's used on an iPad that is AirPlay-mirrored to a TV, so the calling screen is a single landscape view sized in `vmin` units to be read from across a room.
 
 ## Commands
 
@@ -16,9 +16,10 @@ A static, offline-first PWA bingo caller (UK 90-ball) for Crocodiles, built on t
 
 One mutable `state` object, owned by `js/app.js`, saved to `localStorage` after every mutation (`persistAndRender()`):
 
-- `js/game.js` — pure, DOM-free game engine. The full 90-ball draw order is shuffled up front (`crypto.getRandomValues` via `util.js`) and stored; calling a ball only advances `drawnCount`. That makes reload-resume and undo exact. A game plays a sequence of stages (`oneLine → twoLines → fullHouse`); each stage may have several winners (shared prize) before `advanceStage()`. A ball on which a prize was awarded can't be undone.
-- `js/state.js` — schema-versioned state (mismatch discards, no migration). Phases `setup → playing → gameOver`. `session.games` keeps a summary of each finished game.
-- `js/calls.js` — spoken phrase per ball; traditional English nicknames (English only). Spanish uses the digit style.
+- `js/game.js` — pure, DOM-free game engine. The full draw order (90 or 75 balls) is shuffled up front (`crypto.getRandomValues` via `util.js`) and stored; calling a ball only advances `drawnCount`. That makes reload-resume and undo exact. A game plays a sequence of stages (e.g. `oneLine → twoLines → fullHouse`, or 75-ball patterns); each stage may have several winners (shared prize) before `advanceStage()`. A ball on which a prize was awarded can't be undone.
+- `js/patterns.js` — game types (`"90"`, `"75"`): ball count, available stages, 75-ball 5×5 pattern masks (for diagrams only — the app never auto-checks a card), `letterFor()`.
+- `js/state.js` — schema-versioned state with prize config per type (`config.byType`); v1 (90-only) saves are migrated, any other mismatch discards. Phases `setup → playing → gameOver`. `session.games` keeps a summary of each finished game.
+- `js/calls.js` — spoken phrase per ball; traditional English nicknames (90-ball, English only); Spanish 90-ball uses the digit style; 75-ball is letter + number ("B… 7").
 - `js/speech.js` — Web Speech wrapper. iOS needs a user gesture first (`unlock()` on Start Game / Auto). `say()` resolves on end, with a timeout fallback; auto-call waits for it.
 - `js/settings.js` — device-level preferences (voice, rate, nicknames, auto interval) in their own localStorage key, like `i18n.js`'s language.
 - `js/wakelock.js` — Screen Wake Lock, re-acquired on visibility/taps.
