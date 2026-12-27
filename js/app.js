@@ -1,0 +1,322 @@
+// Entry point: owns the state object, exposes the `app` action methods the
+// views call, and picks the view for state.phase. Views never mutate state
+// directly.
+//
+// `ui` holds transient, non-persisted UI state (auto-call running, open
+// overlays). Auto-call deliberately does not survive a reload: after a crash
+// the caller should resume calling consciously, not have balls fire on load.
+
+import * as Store from "./state.js";
+import * as Game from "./game.js";
+import * as I18n from "./i18n.js";
+import * as Settings from "./settings.js";
+import * as Speech from "./speech.js";
+import * as WakeLock from "./wakelock.js";
+import { callPhrase } from "./calls.js";
+import { showConfirm } from "./ui/render.js";
+import { renderSetup } from "./ui/setup-view.js";
+import { renderCaller } from "./ui/caller-view.js";
+import { renderGameOver } from "./ui/gameover-view.js";
+
+const root = document.getElementById("app");
+const { t, stageName } = I18n;
+
+let state = Store.load() || Store.createInitialState();
+let swRegistration = null;
+let updatePending = false; // a new version is ready but a game is live
+
+const ui = {
+  autoRunning: false,
+  check: null, // { marked: number[] } while checking a claim
+  winner: false, // winner overlay open
+  menuOpen: false,
+  justDrawn: false, // animate the current ball on this render only
+  updateMessage: "",
+};
+
+let autoToken = 0;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function persistAndRender() {
+  Store.save(state);
+  render();
+  if (updatePending && state.phase !== "playing") window.location.reload();
+}
+
+function say(text) {
+  return Speech.say(text, I18n.getLanguage());
+}
+
+function speakBall(n) {
+  return say(callPhrase(n, I18n.getLanguage(), Settings.get().nicknames));
+}
+
+function overlayOpen() {
+  return Boolean(ui.check || ui.winner || ui.menuOpen || document.querySelector("body > .modal-overlay"));
+}
+
+function stopAuto() {
+  ui.autoRunning = false;
+  autoToken++;
+}
+
+async function runAuto(token) {
+  while (ui.autoRunning && token === autoToken && state.phase === "playing" && Game.canDraw(state.game)) {
+    await app.nextBall();
+    if (token !== autoToken) return;
+    await sleep(Settings.get().autoInterval * 1000);
+  }
+  if (token === autoToken && ui.autoRunning) {
+    ui.autoRunning = false;
+    render();
+  }
+}
+
+const app = {
+  rerender: render,
+
+  setLanguage(lang) {
+    I18n.setLanguage(lang);
+    render();
+  },
+
+  // ---- setup ----
+  toggleStage(stage, on) {
+    const set = new Set(state.config.stages);
+    on ? set.add(stage) : set.delete(stage);
+    state.config.stages = Game.ALL_STAGES.filter((s) => set.has(s));
+    persistAndRender();
+  },
+  setPrize(stage, value) {
+    state.config.prizes[stage] = value;
+    Store.save(state); // no re-render: keep focus in the text field
+  },
+  newSession() {
+    showConfirm(t("newSessionConfirm"), () => {
+      state.session = Store.createSession();
+      state.game = null;
+      state.phase = "setup";
+      persistAndRender();
+    });
+  },
+  testVoice() {
+    Speech.say(t("testVoicePhrase"), I18n.getLanguage(), { force: true });
+  },
+  changeAutoInterval(delta) {
+    Settings.update({ autoInterval: Settings.get().autoInterval + delta });
+    render();
+  },
+
+  startGame() {
+    if (state.config.stages.length === 0) return;
+    Speech.unlock();
+    WakeLock.acquire();
+    state.game = Game.createGame(Store.nextGameNumber(state), state.config.stages, state.config.prizes);
+    state.phase = "playing";
+    Object.assign(ui, { check: null, winner: false, menuOpen: false });
+    persistAndRender();
+    say(t("speakStart", { n: state.game.number, stage: stageName(Game.currentStage(state.game)) }));
+  },
+
+  // ---- calling ----
+  async nextBall() {
+    if (state.phase !== "playing" || overlayOpen()) return;
+    const n = Game.drawNext(state.game);
+    if (n == null) return;
+    ui.justDrawn = true;
+    persistAndRender();
+    ui.justDrawn = false;
+    await speakBall(n);
+  },
+  toggleAuto() {
+    if (ui.autoRunning) {
+      stopAuto();
+      render();
+      return;
+    }
+    if (!Game.canDraw(state.game)) return;
+    Speech.unlock();
+    ui.autoRunning = true;
+    render();
+    runAuto(autoToken);
+  },
+  repeatCall() {
+    const n = Game.lastCalled(state.game);
+    if (n != null) speakBall(n);
+  },
+  undo() {
+    const n = Game.lastCalled(state.game);
+    if (!Game.canUndo(state.game)) return;
+    stopAuto();
+    render();
+    showConfirm(t("undoConfirm", { n }), () => {
+      Game.undoLast(state.game);
+      Speech.cancel();
+      persistAndRender();
+    });
+  },
+
+  // ---- claim check ----
+  openCheck() {
+    stopAuto();
+    Speech.cancel();
+    ui.check = { marked: [] };
+    render();
+    say(t("speakCheck"));
+  },
+  toggleCheckNumber(n) {
+    const m = ui.check.marked;
+    ui.check.marked = m.includes(n) ? m.filter((x) => x !== n) : [...m, n];
+    render();
+  },
+  clearCheck() {
+    ui.check.marked = [];
+    render();
+  },
+  rejectClaim() {
+    ui.check = null;
+    render();
+    say(t("speakInvalid"));
+  },
+  confirmWin() {
+    const stage = Game.currentStage(state.game);
+    Game.awardWinner(state.game);
+    ui.check = null;
+    ui.winner = true;
+    persistAndRender();
+    say(t("speakWinner", { stage: stageName(stage) }));
+  },
+  setWinnerNote(note) {
+    Game.setLastWinnerNote(state.game, note);
+    Store.save(state);
+  },
+  anotherWinner() {
+    ui.winner = false;
+    ui.check = { marked: [] };
+    render();
+  },
+  continueAfterWin() {
+    ui.winner = false;
+    Game.advanceStage(state.game);
+    if (state.game.status === "complete") {
+      finishGame();
+      return;
+    }
+    persistAndRender();
+    say(t("speakContinue", { stage: stageName(Game.currentStage(state.game)) }));
+  },
+
+  // ---- menu / end ----
+  openMenu() {
+    stopAuto();
+    ui.menuOpen = true;
+    render();
+  },
+  closeMenu() {
+    ui.menuOpen = false;
+    render();
+  },
+  endGameEarly() {
+    showConfirm(t("endGameConfirm", { n: state.game.number }), () => {
+      ui.menuOpen = false;
+      Game.finishGame(state.game);
+      finishGame();
+    });
+  },
+  goToSetup() {
+    state.phase = "setup";
+    persistAndRender();
+  },
+
+  async checkForUpdate() {
+    ui.updateMessage = t("checkingForUpdate");
+    render();
+    const registration = swRegistration || (await navigator.serviceWorker?.getRegistration());
+    if (!registration) {
+      ui.updateMessage = t("upToDate");
+    } else {
+      try {
+        await registration.update();
+        ui.updateMessage = registration.installing || registration.waiting ? t("updatingNotice") : t("upToDate");
+      } catch {
+        ui.updateMessage = t("updateCheckFailed");
+      }
+    }
+    render();
+  },
+};
+
+function finishGame() {
+  stopAuto();
+  state.session.games.push(Game.summarize(state.game));
+  state.phase = "gameOver";
+  persistAndRender();
+}
+
+function render() {
+  document.documentElement.lang = I18n.getLanguage();
+  switch (state.phase) {
+    case "playing":
+      renderCaller(root, state, app, ui);
+      break;
+    case "gameOver":
+      renderGameOver(root, state, app, ui);
+      break;
+    default:
+      renderSetup(root, state, app, ui);
+  }
+}
+
+// Keyboard / Bluetooth page-turner pedal shortcuts (pedals send Space,
+// arrow or Page Down keys).
+document.addEventListener("keydown", (e) => {
+  if (state.phase !== "playing") return;
+  const tag = e.target.tagName;
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+  if (overlayOpen()) return;
+  const key = e.key;
+  if (key === " " || key === "Enter" || key === "ArrowRight" || key === "PageDown" || key === "ArrowDown") {
+    e.preventDefault(); // also stops Space "clicking" a focused button twice
+    if (!ui.autoRunning) app.nextBall();
+  } else if (key === "a" || key === "A") {
+    app.toggleAuto();
+  } else if (key === "r" || key === "R") {
+    app.repeatCall();
+  }
+});
+
+// Any tap counts as a gesture that lets the wake lock be (re)acquired.
+document.addEventListener("pointerdown", () => WakeLock.acquire(), { passive: true });
+
+render();
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker
+      .register("./service-worker.js")
+      .then((registration) => {
+        swRegistration = registration;
+        // A new version activates immediately (skipWaiting/clients.claim).
+        // Reload to pick it up — but never in the middle of a live game on
+        // the TV; defer until the game ends instead.
+        // On the very first install there was no previous version, so the
+        // initial claim isn't an update and needs no reload.
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        let reloading = false;
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (reloading || !hadController) return;
+          if (state.phase === "playing") {
+            updatePending = true;
+            return;
+          }
+          reloading = true;
+          window.location.reload();
+        });
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") registration.update();
+        });
+      })
+      .catch(() => {});
+  });
+}

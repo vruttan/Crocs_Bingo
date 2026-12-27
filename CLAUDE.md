@@ -1,0 +1,29 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A static, offline-first PWA bingo caller (UK 90-ball) for Crocodiles, built on the same pattern as the sibling Darts app (`../Darts`): no build step, no framework, plain ES modules, cache-first service worker, hosted on GitHub Pages. It's used on an iPad that is AirPlay-mirrored to a TV, so the calling screen is a single landscape view sized in `vmin` units to be read from across a room.
+
+## Commands
+
+- Run tests: `npm test` (plain assert-based script, `tests/game.test.js`; no test framework).
+- Try it: `python3 -m http.server` in this folder and open `http://localhost:8000/`.
+- **Deploy:** bump `CACHE_NAME` in `service-worker.js` on every release, and add any new file to its `ASSETS` list.
+
+## Architecture
+
+One mutable `state` object, owned by `js/app.js`, saved to `localStorage` after every mutation (`persistAndRender()`):
+
+- `js/game.js` — pure, DOM-free game engine. The full 90-ball draw order is shuffled up front (`crypto.getRandomValues` via `util.js`) and stored; calling a ball only advances `drawnCount`. That makes reload-resume and undo exact. A game plays a sequence of stages (`oneLine → twoLines → fullHouse`); each stage may have several winners (shared prize) before `advanceStage()`. A ball on which a prize was awarded can't be undone.
+- `js/state.js` — schema-versioned state (mismatch discards, no migration). Phases `setup → playing → gameOver`. `session.games` keeps a summary of each finished game.
+- `js/calls.js` — spoken phrase per ball; traditional English nicknames (English only). Spanish uses the digit style.
+- `js/speech.js` — Web Speech wrapper. iOS needs a user gesture first (`unlock()` on Start Game / Auto). `say()` resolves on end, with a timeout fallback; auto-call waits for it.
+- `js/settings.js` — device-level preferences (voice, rate, nicknames, auto interval) in their own localStorage key, like `i18n.js`'s language.
+- `js/wakelock.js` — Screen Wake Lock, re-acquired on visibility/taps.
+- `js/ui/*.js` — one render function per screen, built with the `el()` helper. Views read state and call `app` methods; they never mutate state. Overlays (claim check, winner, menu) and auto-call are transient `ui` state in `app.js`, deliberately not persisted.
+
+A service-worker update never reloads the page mid-game: it is deferred until the phase leaves `playing`.
+
+Keyboard / Bluetooth pedal: Space, Enter, →, ↓, Page Down = next ball; A = auto; R = repeat.
