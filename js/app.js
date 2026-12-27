@@ -14,6 +14,7 @@ import * as Speech from "./speech.js";
 import * as WakeLock from "./wakelock.js";
 import { callPhrase } from "./calls.js";
 import { GAME_TYPES } from "./patterns.js";
+import * as Patterns from "./pattern-store.js";
 import { showConfirm } from "./ui/render.js";
 import { renderSetup } from "./ui/setup-view.js";
 import { renderCaller } from "./ui/caller-view.js";
@@ -33,7 +34,11 @@ const ui = {
   menuOpen: false,
   justDrawn: false, // animate the current ball on this render only
   updateMessage: "",
+  picker: false, // 75-ball pattern library open (setup screen)
+  editor: null, // { id, name, cells: bool[5][5], crazy, error } while designing a pattern
 };
+
+const emptyCells = () => Array.from({ length: 5 }, () => new Array(5).fill(false));
 
 let autoToken = 0;
 
@@ -87,12 +92,90 @@ const app = {
     state.config.type = type;
     persistAndRender();
   },
+  // 90-ball: tick prizes on/off (order is fixed). 75-ball: add to the end
+  // of the line-up / remove, keeping the caller's order.
   toggleStage(stage, on) {
     const cfg = Store.typeConfig(state);
-    const set = new Set(cfg.stages);
-    on ? set.add(stage) : set.delete(stage);
-    cfg.stages = GAME_TYPES[state.config.type].stages.filter((s) => set.has(s));
+    const def = GAME_TYPES[state.config.type];
+    if (def.fixedOrder) {
+      const set = new Set(cfg.stages);
+      on ? set.add(stage) : set.delete(stage);
+      cfg.stages = def.stages.filter((s) => set.has(s));
+    } else if (on && !cfg.stages.includes(stage)) {
+      cfg.stages.push(stage);
+    } else if (!on) {
+      cfg.stages = cfg.stages.filter((s) => s !== stage);
+    }
     persistAndRender();
+  },
+  moveStage(stage, delta) {
+    const list = Store.typeConfig(state).stages;
+    const i = list.indexOf(stage);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    persistAndRender();
+  },
+
+  // ---- 75-ball pattern library + editor ----
+  openPicker() {
+    ui.picker = true;
+    render();
+  },
+  closePicker() {
+    ui.picker = false;
+    render();
+  },
+  openEditor(id = null) {
+    const p = id && Patterns.getCustom(id);
+    ui.editor = p
+      ? { id, name: p.name, cells: p.rows.map((r) => r.split("").map((ch) => ch === "#")), crazy: p.crazy, error: "" }
+      : { id: null, name: t("defaultCustomName", { n: Patterns.listCustom().length + 1 }), cells: emptyCells(), crazy: false, error: "" };
+    render();
+  },
+  toggleEditorCell(r, c) {
+    if (r === 2 && c === 2) return; // free space
+    ui.editor.cells[r][c] = !ui.editor.cells[r][c];
+    ui.editor.error = "";
+    render();
+  },
+  invertEditor() {
+    ui.editor.cells = ui.editor.cells.map((row, r) => row.map((on, c) => !(r === 2 && c === 2) && !on));
+    ui.editor.error = "";
+    render();
+  },
+  setEditorName(name) {
+    ui.editor.name = name; // no re-render: keep focus in the text field
+  },
+  setEditorCrazy(on) {
+    ui.editor.crazy = on;
+    render();
+  },
+  cancelEditor() {
+    ui.editor = null;
+    render();
+  },
+  saveEditor() {
+    const isNew = !ui.editor.id;
+    const saved = Patterns.saveCustom(ui.editor);
+    if (!saved) {
+      ui.editor.error = t("editorEmpty");
+      render();
+      return;
+    }
+    ui.editor = null;
+    const cfg = Store.typeConfig(state);
+    if (isNew && state.config.type === "75" && !cfg.stages.includes(saved.id)) cfg.stages.push(saved.id);
+    persistAndRender();
+  },
+  deleteCustomPattern(id) {
+    showConfirm(t("deletePatternConfirm", { name: stageName(id) }), () => {
+      Patterns.deleteCustom(id);
+      const cfg = state.config.byType["75"];
+      cfg.stages = cfg.stages.filter((s) => s !== id);
+      ui.editor = null;
+      persistAndRender();
+    });
   },
   setPrize(stage, value) {
     Store.typeConfig(state).prizes[stage] = value;
@@ -117,6 +200,7 @@ const app = {
   startGame() {
     const cfg = Store.typeConfig(state);
     if (cfg.stages.length === 0) return;
+    Object.assign(ui, { picker: false, editor: null });
     Speech.unlock();
     WakeLock.acquire();
     state.game = Game.createGame(Store.nextGameNumber(state), state.config.type, cfg.stages, cfg.prizes);

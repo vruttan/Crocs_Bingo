@@ -19,7 +19,9 @@ import { GAME_TYPES } from "./patterns.js";
 export function createGame(number, type, stages, prizes = {}, rand) {
   const def = GAME_TYPES[type];
   if (!def) throw new Error(`createGame: unknown game type ${type}`);
-  const chosen = def.stages.filter((s) => stages.includes(s));
+  // 90-ball prizes always run in the standard order; 75-ball patterns run
+  // in the order the caller lined them up (and may include custom ids).
+  const chosen = def.fixedOrder ? def.stages.filter((s) => stages.includes(s)) : [...new Set(stages)].filter(Boolean);
   if (chosen.length === 0) throw new Error("createGame: at least one stage is required");
   return {
     number,

@@ -9,6 +9,7 @@ import * as Game from "../game.js";
 import * as Settings from "../settings.js";
 import { displayNickname } from "../calls.js";
 import { letterFor } from "../patterns.js";
+import { patternHint } from "../pattern-store.js";
 import { settingsPanel } from "./settings-panel.js";
 
 // Ball ring colour: per decade for 90-ball, per B-I-N-G-O letter for 75-ball.
@@ -52,7 +53,7 @@ export function renderCaller(root, state, app, ui) {
       el("div", { class: "playing-for" }, [
         el("span", { class: "playing-for-label", text: t("playingFor") }),
         el("span", { class: "playing-for-stage", text: stage ? stageName(stage) : "—" }),
-        stage === "anyLine" && el("span", { class: "playing-for-prize", text: t("anyLineHint") }),
+        stage && patternHint(stage, getLanguage()) && el("span", { class: "playing-for-prize", text: patternHint(stage, getLanguage()) }),
         prize && el("span", { class: "playing-for-prize", text: t("prizeLabel", { prize }) }),
       ]),
     ]),

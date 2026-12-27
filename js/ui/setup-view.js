@@ -1,15 +1,19 @@
-// Setup screen: prizes for the next game, caller settings, session record.
+// Setup screen: game type, prizes/patterns for the next game, caller
+// settings, session record. For 75-ball it also hosts the pattern library
+// picker and the custom pattern editor (overlays driven by app.js's `ui`).
 
-import { el, mount, topBar, patternDiagram } from "./render.js";
-import { t, stageName } from "../i18n.js";
-import { GAME_TYPES, TYPE_IDS } from "../patterns.js";
+import { el, mount, topBar, patternDiagram, maskDiagram } from "./render.js";
+import { t, stageName, getLanguage } from "../i18n.js";
+import { GAME_TYPES, TYPE_IDS, LIBRARY, PATTERN_GROUPS, rotations } from "../patterns.js";
+import * as Patterns from "../pattern-store.js";
 import { nextGameNumber, typeConfig } from "../state.js";
 import { settingsPanel } from "./settings-panel.js";
 
 export function renderSetup(root, state, app, ui) {
   const n = nextGameNumber(state);
   const type = state.config.type;
-  const { stages, prizes } = typeConfig(state);
+  const cfg = typeConfig(state);
+  const { stages } = cfg;
 
   const typePicker = el(
     "div",
@@ -21,24 +25,6 @@ export function renderSetup(root, state, app, ui) {
         [el("span", { class: "type-name", text: t(`type_${id}`) }), el("span", { class: "type-hint", text: t(`typeHint_${id}`) })]
       )
     )
-  );
-
-  const stageRows = GAME_TYPES[type].stages.map((stage) =>
-    el("div", { class: "stage-row" }, [
-      el("label", { class: "check-row" }, [
-        el("input", { type: "checkbox", checked: stages.includes(stage), onchange: (e) => app.toggleStage(stage, e.target.checked) }),
-        patternDiagram(stage, "pd-tiny"),
-        el("span", { class: "stage-name" }, [stageName(stage), stage === "anyLine" && el("small", { class: "muted block", text: t("anyLineHint") })]),
-      ]),
-      el("input", {
-        type: "text",
-        class: "prize-input",
-        placeholder: t("prizePlaceholder"),
-        value: prizes[stage] || "",
-        disabled: !stages.includes(stage),
-        oninput: (e) => app.setPrize(stage, e.target.value),
-      }),
-    ])
   );
 
   const games = state.session.games;
@@ -60,11 +46,7 @@ export function renderSetup(root, state, app, ui) {
           }),
           stages.length === 0 && el("p", { class: "warn", text: t("atLeastOneStage") }),
         ]),
-        el("section", { class: "card" }, [
-          el("h2", { text: t("prizesTitle") }),
-          el("p", { class: "muted small", text: t("prizesHint") }),
-          ...stageRows,
-        ]),
+        type === "75" ? patternLineup(cfg, app) : prizeList90(cfg, app),
         el("section", { class: "card" }, [
           el("h2", { text: t("sessionTitle") }),
           games.length === 0
@@ -86,8 +68,153 @@ export function renderSetup(root, state, app, ui) {
         ]),
       ]),
     ]),
+    type === "75" && ui.picker && !ui.editor && pickerOverlay(stages, app),
+    type === "75" && ui.editor && editorOverlay(ui.editor, app),
   ]);
   mount(root, page);
+}
+
+const prizeInput = (cfg, stage, app, disabled = false) =>
+  el("input", {
+    type: "text",
+    class: "prize-input",
+    placeholder: t("prizePlaceholder"),
+    value: cfg.prizes[stage] || "",
+    disabled,
+    oninput: (e) => app.setPrize(stage, e.target.value),
+  });
+
+// 90-ball: fixed One Line → Two Lines → Full House, each can be ticked off.
+function prizeList90(cfg, app) {
+  return el("section", { class: "card" }, [
+    el("h2", { text: t("prizesTitle") }),
+    el("p", { class: "muted small", text: t("prizesHint") }),
+    ...GAME_TYPES["90"].stages.map((stage) =>
+      el("div", { class: "stage-row" }, [
+        el("label", { class: "check-row" }, [
+          el("input", { type: "checkbox", checked: cfg.stages.includes(stage), onchange: (e) => app.toggleStage(stage, e.target.checked) }),
+          el("span", { class: "stage-name", text: stageName(stage) }),
+        ]),
+        prizeInput(cfg, stage, app, !cfg.stages.includes(stage)),
+      ])
+    ),
+  ]);
+}
+
+// 75-ball: an ordered line-up of patterns picked from the library.
+function patternLineup(cfg, app) {
+  const lang = getLanguage();
+  const list = cfg.stages;
+  return el("section", { class: "card" }, [
+    el("h2", { text: t("patternsTitle") }),
+    el("p", { class: "muted small", text: t("patternsHint") }),
+    el(
+      "ol",
+      { class: "lineup" },
+      list.map((stage, i) =>
+        el("li", { class: "lineup-row" }, [
+          el("span", { class: "lineup-num", text: i + 1 }),
+          patternDiagram(stage, "pd-row"),
+          el("span", { class: "stage-name" }, [
+            stageName(stage),
+            Patterns.patternHint(stage, lang) && el("small", { class: "muted block", text: Patterns.patternHint(stage, lang) }),
+          ]),
+          prizeInput(cfg, stage, app),
+          el("div", { class: "lineup-actions" }, [
+            el("button", { class: "secondary icon-btn", type: "button", disabled: i === 0, "aria-label": t("moveUp"), onclick: () => app.moveStage(stage, -1) }, "▲"),
+            el("button", { class: "secondary icon-btn", type: "button", disabled: i === list.length - 1, "aria-label": t("moveDown"), onclick: () => app.moveStage(stage, 1) }, "▼"),
+            el("button", { class: "secondary icon-btn", type: "button", "aria-label": t("remove"), onclick: () => app.toggleStage(stage, false) }, "✕"),
+          ]),
+        ])
+      )
+    ),
+    el("button", { class: "primary", type: "button", text: t("addPattern"), onclick: () => app.openPicker() }),
+  ]);
+}
+
+function pickerOverlay(selected, app) {
+  const chosen = new Set(selected);
+  const tile = (id, extra = null) =>
+    el("div", { class: `pattern-tile${chosen.has(id) ? " chosen" : ""}` }, [
+      el("button", { class: "tile-main", type: "button", "aria-pressed": String(chosen.has(id)), onclick: () => app.toggleStage(id, !chosen.has(id)) }, [
+        patternDiagram(id, "pd-tile"),
+        el("span", { class: "tile-name", text: stageName(id) }),
+        chosen.has(id) && el("span", { class: "tile-check", text: "✓" }),
+      ]),
+      extra,
+    ]);
+
+  const groups = PATTERN_GROUPS.map((g) =>
+    el("section", { class: "picker-group" }, [
+      el("h3", { text: t(`group_${g}`) }),
+      el("div", { class: "tile-grid" }, LIBRARY.filter((p) => p.group === g).map((p) => tile(p.id))),
+    ])
+  );
+
+  const customs = Patterns.listCustom();
+  groups.unshift(
+    el("section", { class: "picker-group" }, [
+      el("h3", { text: t("group_custom") }),
+      el("div", { class: "tile-grid" }, [
+        ...customs.map((p) => tile(p.id, el("button", { class: "tile-edit", type: "button", text: `✎ ${t("editPattern")}`, onclick: () => app.openEditor(p.id) }))),
+        el("button", { class: "pattern-tile new-tile", type: "button", onclick: () => app.openEditor() }, [el("span", { class: "new-plus", text: "+" }), el("span", { class: "tile-name", text: t("newPattern") })]),
+      ]),
+    ])
+  );
+
+  return el("div", { class: "modal-overlay" }, [
+    el("div", { class: "modal-dialog wide picker" }, [
+      el("div", { class: "menu-head" }, [
+        el("div", {}, [el("h2", { class: "modal-title", text: t("pickerTitle") }), el("p", { class: "muted small", text: t("pickerHint") })]),
+        el("button", { class: "primary", type: "button", text: t("done"), onclick: () => app.closePicker() }),
+      ]),
+      ...groups,
+    ]),
+  ]);
+}
+
+function editorOverlay(ed, app) {
+  const grid = el(
+    "div",
+    { class: "editor-grid" },
+    ed.cells.flatMap((row, r) =>
+      row.map((on, c) => {
+        const free = r === 2 && c === 2;
+        return el("button", {
+          class: `editor-cell${on ? " on" : ""}${free ? " free" : ""}`,
+          type: "button",
+          disabled: free,
+          text: free ? "★" : "",
+          onclick: () => app.toggleEditorCell(r, c),
+        });
+      })
+    )
+  );
+  const preview = ed.crazy ? rotations(ed.cells) : [ed.cells];
+  return el("div", { class: "modal-overlay" }, [
+    el("div", { class: "modal-dialog editor" }, [
+      el("h2", { class: "modal-title", text: ed.id ? t("editorTitleEdit") : t("editorTitleNew") }),
+      el("p", { class: "muted small", text: t("editorHint") }),
+      el("div", { class: "editor-body" }, [
+        el("div", { class: "editor-grid-wrap" }, [el("div", { class: "editor-letters" }, "BINGO".split("").map((L) => el("span", { class: `let-${L}`, text: L }))), grid]),
+        el("div", { class: "editor-side" }, [
+          el("input", { type: "text", class: "editor-name", placeholder: t("patternNamePlaceholder"), value: ed.name, oninput: (e) => app.setEditorName(e.target.value) }),
+          el("label", { class: "check-row" }, [
+            el("input", { type: "checkbox", checked: ed.crazy, onchange: (e) => app.setEditorCrazy(e.target.checked) }),
+            el("span", { text: t("crazyOption") }),
+          ]),
+          maskDiagram(preview, "pd-preview"),
+          el("button", { class: "secondary", type: "button", text: t("invert"), onclick: () => app.invertEditor() }),
+          ed.error && el("p", { class: "warn", text: ed.error }),
+        ]),
+      ]),
+      el("div", { class: "row-actions" }, [
+        ed.id && el("button", { class: "danger", type: "button", text: t("deletePattern"), onclick: () => app.deleteCustomPattern(ed.id) }),
+        el("button", { class: "secondary", type: "button", text: t("cancel"), onclick: () => app.cancelEditor() }),
+        el("button", { class: "primary", type: "button", text: t("save"), onclick: () => app.saveEditor() }),
+      ]),
+    ]),
+  ]);
 }
 
 export function winnersText(g) {

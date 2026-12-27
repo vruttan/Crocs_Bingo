@@ -4,7 +4,7 @@
 import * as Game from "../js/game.js";
 import { shuffle, randomInt, range } from "../js/util.js";
 import { NICKNAMES_EN, callPhrase, displayNickname } from "../js/calls.js";
-import { GAME_TYPES, PATTERN_MASKS, letterFor } from "../js/patterns.js";
+import { GAME_TYPES, LIBRARY, LIBRARY_BY_ID, PATTERN_GROUPS, letterFor, rotations, rotate, mask, maskKey } from "../js/patterns.js";
 
 const UK = GAME_TYPES["90"].stages;
 
@@ -159,9 +159,9 @@ test("call phrases", () => {
 });
 
 test("75-ball: 75 unique balls, patterns ordered, then stops", () => {
-  const g = Game.createGame(1, "75", ["fullCard", "fourCorners", "oneLine"]);
+  const g = Game.createGame(1, "75", ["fourCorners", "fullCard"]);
   assert(g.total === 75 && g.type === "75", "type/total");
-  assert(g.stages.join() === "fourCorners,fullCard", `stages ${g.stages} (90-ball stages ignored)`);
+  assert(g.stages.join() === "fourCorners,fullCard", `stages ${g.stages}`);
   const seen = [];
   for (let i = 0; i < 75; i++) seen.push(Game.drawNext(g));
   assert(new Set(seen).size === 75 && seen.every((n) => n >= 1 && n <= 75), "unique 1–75");
@@ -176,13 +176,46 @@ test("75-ball letters and calls", () => {
   assert(displayNickname(22, "en", true, "75") === null, "no UK nicknames in 75-ball");
 });
 
-test("pattern masks are 5×5 for every 75-ball stage", () => {
-  for (const st of GAME_TYPES["75"].stages) {
-    const mk = PATTERN_MASKS[st];
-    assert(mk && mk.length === 5 && mk.every((r) => r.length === 5), `mask ${st}`);
+test("pattern library: valid 5×5 masks, unique ids, known groups", () => {
+  assert(LIBRARY.length >= 40, `only ${LIBRARY.length} patterns`);
+  assert(new Set(LIBRARY.map((p) => p.id)).size === LIBRARY.length, "duplicate ids");
+  for (const p of LIBRARY) {
+    assert(PATTERN_GROUPS.includes(p.group), `group ${p.id}`);
+    assert(p.name.en && p.name.es, `names ${p.id}`);
+    assert(p.masks.length > 0, `masks ${p.id}`);
+    for (const m of p.masks) {
+      assert(m.length === 5 && m.every((r) => r.length === 5), `shape ${p.id}`);
+      assert(m.flat().some(Boolean), `empty mask ${p.id}`);
+    }
+    assert(new Set(p.masks.map(maskKey)).size === p.masks.length, `repeated mask in ${p.id}`);
   }
-  assert(PATTERN_MASKS.fourCorners.flat().filter(Boolean).length === 4, "four corners");
-  assert(PATTERN_MASKS.outsideEdge.flat().filter(Boolean).length === 16, "edge");
+  // 75-ball ids must not collide with 90-ball stage ids (names are looked up by id)
+  for (const s of GAME_TYPES["90"].stages) assert(!LIBRARY_BY_ID[s], `collision ${s}`);
+});
+
+test("library contents: classics, counts, rotations", () => {
+  const count = (id) => LIBRARY_BY_ID[id].masks[0].flat().filter(Boolean).length;
+  assert(LIBRARY_BY_ID.anyLine.masks.length === 12, "12 lines");
+  assert(count("fourCorners") === 4 && count("outsideEdge") === 16 && count("fullCard") === 25, "counts");
+  assert(LIBRARY_BY_ID.postageStamp.masks.length === 4, "stamp in each corner");
+  assert(LIBRARY_BY_ID.crazyL.masks.length === 4 && LIBRARY_BY_ID.crazyT.masks.length === 4, "crazy rotations");
+  for (const id of ["star", "diamond", "pyramid", "plus", "letterT", "letterH", "kite", "christmasTree"]) assert(LIBRARY_BY_ID[id], `missing ${id}`);
+  // ids saved by the previous version must still exist
+  for (const id of ["anyLine", "fourCorners", "letterX", "postageStamp", "outsideEdge", "fullCard"]) assert(LIBRARY_BY_ID[id], `old id ${id}`);
+});
+
+test("rotation helpers", () => {
+  const L = mask("#....", "#....", "#....", "#....", "#####");
+  assert(maskKey(rotate(rotate(rotate(rotate(L))))) === maskKey(L), "4 turns = identity");
+  assert(rotations(L).length === 4, "L has 4 rotations");
+  assert(rotations(mask("#####", "#...#", "#...#", "#...#", "#####")).length === 1, "symmetric frame has 1");
+});
+
+test("75-ball keeps the caller's pattern order; 90-ball keeps standard order", () => {
+  const g75 = Game.createGame(1, "75", ["fullCard", "star", "anyLine", "star"]);
+  assert(g75.stages.join() === "fullCard,star,anyLine", `75 order ${g75.stages}`);
+  const g90 = Game.createGame(1, "90", ["fullHouse", "oneLine"]);
+  assert(g90.stages.join() === "oneLine,fullHouse", `90 order ${g90.stages}`);
 });
 
 // state.js only touches localStorage inside load()/save(), so a tiny
@@ -191,6 +224,28 @@ test("pattern masks are 5×5 for every 75-ball stage", () => {
   const store = {};
   globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => (store[k] = String(v)) };
   const Store = await import("../js/state.js");
+  const PS = await import("../js/pattern-store.js");
+
+  test("custom patterns: save, edit, crazy, delete keeps name for history", () => {
+    const cells = mask("#...#", ".....", "..#..", ".....", "##..#");
+    const p = PS.saveCustom({ name: "  Printer ", cells, crazy: false });
+    assert(p && PS.isCustom(p.id) && p.name === "Printer", "saved");
+    assert(p.rows[2][2] === ".", "free centre never stored as marked");
+    assert(PS.patternMasks(p.id).length === 1 && PS.patternName(p.id, "es") === "Printer", "lookups");
+    assert(PS.listCustom().length === 1, "listed");
+    PS.saveCustom({ id: p.id, name: "Printer", cells, crazy: true });
+    assert(PS.patternMasks(p.id).length === 4 && PS.listCustom().length === 1, "edited in place, crazy rotations");
+    assert(PS.saveCustom({ name: "x", cells: mask(".....", ".....", "..#..", ".....", "....."), crazy: false }) === null, "only free square = nothing");
+    const stored = JSON.parse(store["crocs-bingo-custom-patterns"]);
+    assert(stored.length === 1, "persisted");
+    PS.deleteCustom(p.id);
+    assert(PS.listCustom().length === 0, "hidden from library");
+    assert(PS.patternName(p.id, "en") === "Printer" && PS.patternMasks(p.id), "still resolvable for history");
+    assert(PS.patternName("oneLine", "en") === null && PS.patternMasks("oneLine") === null, "90-ball stages have no pattern");
+    assert(PS.patternName("star", "es") === "Estrella", "library name");
+    const g = Game.createGame(1, "75", ["anyLine", p.id]);
+    assert(g.stages[1] === p.id, "custom pattern usable in a game");
+  });
   test("v1 saved state migrates to v2 without losing the game", () => {
     const g = Game.createGame(4, "90", UK);
     delete g.type;

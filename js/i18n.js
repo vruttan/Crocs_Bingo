@@ -2,6 +2,8 @@
 // its own localStorage key so it survives new sessions and schema bumps.
 // The spoken calls follow the active language too (see calls.js).
 
+import { patternName } from "./pattern-store.js";
+
 const LANG_KEY = "crocs-bingo-lang";
 
 const STRINGS = {
@@ -10,14 +12,36 @@ const STRINGS = {
     stage_oneLine: "One Line",
     stage_twoLines: "Two Lines",
     stage_fullHouse: "Full House",
-    stage_anyLine: "Any Line",
-    stage_fourCorners: "Four Corners",
-    stage_letterX: "Letter X",
-    stage_postageStamp: "Postage Stamp",
-    stage_outsideEdge: "Outside Edge",
-    stage_fullCard: "Full Card",
-    anyLineHint: "Any row, column or diagonal",
     gameType: "Game type",
+    patternsTitle: "Patterns this game",
+    patternsHint: "Played in order, top to bottom.",
+    addPattern: "+ Add Pattern",
+    moveUp: "Move up",
+    moveDown: "Move down",
+    remove: "Remove",
+    pickerTitle: "Pattern Library",
+    pickerHint: "Tap a pattern to add or remove it. Patterns that show several pictures win on any of them.",
+    group_classic: "Classic",
+    group_blocks: "Frames & Blocks",
+    group_shapes: "Shapes",
+    group_letters: "Letters & Numbers",
+    group_crazy: "Crazy — any way round",
+    group_custom: "My Patterns",
+    done: "Done",
+    newPattern: "New Pattern",
+    editPattern: "Edit",
+    editorTitleNew: "Design a Pattern",
+    editorTitleEdit: "Edit Pattern",
+    editorHint: "Tap squares to mark the pattern. The centre ★ is the free space.",
+    patternNamePlaceholder: "Pattern name",
+    defaultCustomName: "My Pattern {n}",
+    crazyOption: "Crazy — wins in any rotation",
+    save: "Save",
+    deletePattern: "Delete",
+    deletePatternConfirm: "Delete the pattern “{name}”? Games already played keep it.",
+    editorEmpty: "Mark at least one square.",
+    invert: "Invert",
+    customTag: "Custom",
     type_90: "90-ball",
     type_75: "75-ball",
     typeHint_90: "UK style · 1–90 · tickets of 3 rows",
@@ -110,14 +134,36 @@ const STRINGS = {
     stage_oneLine: "Línea",
     stage_twoLines: "Dos Líneas",
     stage_fullHouse: "Bingo",
-    stage_anyLine: "Cualquier Línea",
-    stage_fourCorners: "Cuatro Esquinas",
-    stage_letterX: "Letra X",
-    stage_postageStamp: "Sello",
-    stage_outsideEdge: "Marco",
-    stage_fullCard: "Cartón Lleno",
-    anyLineHint: "Cualquier fila, columna o diagonal",
     gameType: "Tipo de juego",
+    patternsTitle: "Patrones de esta partida",
+    patternsHint: "Se juegan en orden, de arriba abajo.",
+    addPattern: "+ Añadir Patrón",
+    moveUp: "Subir",
+    moveDown: "Bajar",
+    remove: "Quitar",
+    pickerTitle: "Biblioteca de Patrones",
+    pickerHint: "Toca un patrón para añadirlo o quitarlo. Los patrones con varias imágenes ganan con cualquiera de ellas.",
+    group_classic: "Clásicos",
+    group_blocks: "Marcos y Bloques",
+    group_shapes: "Figuras",
+    group_letters: "Letras y Números",
+    group_crazy: "Locos — en cualquier posición",
+    group_custom: "Mis Patrones",
+    done: "Listo",
+    newPattern: "Nuevo Patrón",
+    editPattern: "Editar",
+    editorTitleNew: "Diseñar un Patrón",
+    editorTitleEdit: "Editar Patrón",
+    editorHint: "Toca las casillas para marcar el patrón. El centro ★ es la casilla libre.",
+    patternNamePlaceholder: "Nombre del patrón",
+    defaultCustomName: "Mi Patrón {n}",
+    crazyOption: "Loco — gana en cualquier posición",
+    save: "Guardar",
+    deletePattern: "Eliminar",
+    deletePatternConfirm: "¿Eliminar el patrón “{name}”? Las partidas ya jugadas lo conservan.",
+    editorEmpty: "Marca al menos una casilla.",
+    invert: "Invertir",
+    customTag: "Propio",
     type_90: "90 bolas",
     type_75: "75 bolas",
     typeHint_90: "Estilo europeo · 1–90 · cartones de 3 filas",
@@ -225,6 +271,8 @@ export function t(key, vars) {
   return str.replace(/\{(\w+)\}/g, (match, name) => (name in vars ? vars[name] : match));
 }
 
+// 90-ball stages are translated here; 75-ball patterns carry their own
+// names (built-in library or the custom editor).
 export function stageName(stage) {
-  return t(`stage_${stage}`);
+  return STRINGS.en[`stage_${stage}`] ? t(`stage_${stage}`) : patternName(stage, currentLang) ?? stage;
 }

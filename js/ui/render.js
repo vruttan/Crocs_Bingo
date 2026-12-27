@@ -2,7 +2,8 @@
 // the Darts app).
 
 import { t, getLanguage } from "../i18n.js";
-import { PATTERN_MASKS, BINGO_LETTERS } from "../patterns.js";
+import { BINGO_LETTERS } from "../patterns.js";
+import { patternMasks } from "../pattern-store.js";
 
 export function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
@@ -103,16 +104,37 @@ export function boardGrid(type, cls, cell) {
   return el("div", { class: `${cls} type-${type}` }, children);
 }
 
-// 5×5 diagram of a 75-ball pattern (free centre square marked ★).
+// 5×5 diagram of a 75-ball pattern (free centre square marked ★). When a
+// pattern can be won several ways (Any Line, Crazy patterns…) all of its
+// masks are stacked and a shared ticker shows one at a time, so every
+// diagram on screen stays in step and survives re-renders. Returns null for
+// stages without a diagram (90-ball).
 export function patternDiagram(stage, cls = "") {
-  const mask = PATTERN_MASKS[stage];
-  if (!mask) return null;
-  const cells = [];
-  mask.forEach((row, r) =>
-    row.forEach((on, c) => {
-      const free = r === 2 && c === 2;
-      cells.push(el("div", { class: `pd-cell${on ? " on" : ""}${free ? " free" : ""}`, text: free ? "★" : "" }));
-    })
-  );
-  return el("div", { class: `pattern-diagram ${cls}${stage === "anyLine" ? " any-line" : ""}` }, cells);
+  const masks = patternMasks(stage);
+  return masks ? maskDiagram(masks, cls) : null;
 }
+
+export function maskDiagram(masks, cls = "") {
+  const frames = masks.map((m, i) =>
+    el(
+      "div",
+      { class: `pd-frame${i === tick % masks.length ? " active" : ""}` },
+      m.flatMap((row, r) =>
+        row.map((on, c) => {
+          const free = r === 2 && c === 2;
+          return el("div", { class: `pd-cell${on ? " on" : ""}${free ? " free" : ""}`, text: free ? "★" : "" });
+        })
+      )
+    )
+  );
+  return el("div", { class: `pattern-diagram ${cls}`, "data-frames": masks.length > 1 ? String(masks.length) : null }, frames);
+}
+
+let tick = 0;
+setInterval(() => {
+  tick++;
+  for (const d of document.querySelectorAll(".pattern-diagram[data-frames]")) {
+    const n = Number(d.dataset.frames);
+    d.querySelectorAll(":scope > .pd-frame").forEach((f, i) => f.classList.toggle("active", i === tick % n));
+  }
+}, 1300);
