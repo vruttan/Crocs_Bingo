@@ -2,7 +2,7 @@
   "name": "crocs-bingo-pwa",
   "private": true,
   "type": "module",
-  "description": "Static offline-first PWA bingo caller (90-ball). No build step; this file only exists so the tests can run the pure modules as native ES modules under Node.",
+  "description": "Static offline-first PWA 75-ball bingo display for a human caller. No build step; this file only exists so the tests can run the pure modules as native ES modules under Node.",
   "scripts": {
     "test": "node tests/game.test.js"
   }

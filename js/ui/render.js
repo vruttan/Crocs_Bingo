@@ -71,44 +71,23 @@ export function topBar(app, middle = []) {
   ]);
 }
 
-// Flashboard layout. 90-ball: the traditional 9 rows × 10 columns.
-// 75-ball: one row per B-I-N-G-O letter, 15 numbers each, with the letter
-// as a row label.
-export function boardRows(type) {
-  const rows = [];
-  if (type === "75") {
-    for (let r = 0; r < 5; r++) {
-      const numbers = [];
-      for (let c = 1; c <= 15; c++) numbers.push(r * 15 + c);
-      rows.push({ label: BINGO_LETTERS[r], numbers });
-    }
-  } else {
-    for (let r = 0; r < 9; r++) {
-      const numbers = [];
-      for (let c = 1; c <= 10; c++) numbers.push(r * 10 + c);
-      rows.push({ label: null, numbers });
-    }
-  }
-  return rows;
-}
-
-// Builds a flashboard-shaped grid. `cell(n)` returns the element for a
-// number; letter labels are added for 75-ball.
-export function boardGrid(type, cls, cell) {
-  const rows = boardRows(type);
+// Flashboard: one row per B-I-N-G-O letter, 15 numbers each, with the
+// letter as a row label. `cell(n)` returns the element for a number.
+export function boardGrid(cls, cell) {
   const children = [];
-  for (const row of rows) {
-    if (row.label) children.push(el("div", { class: `row-label let-${row.label}`, text: row.label }));
-    for (const n of row.numbers) children.push(cell(n));
+  for (let r = 0; r < 5; r++) {
+    const L = BINGO_LETTERS[r];
+    children.push(el("div", { class: `row-label let-${L}`, text: L }));
+    for (let c = 1; c <= 15; c++) children.push(cell(r * 15 + c));
   }
-  return el("div", { class: `${cls} type-${type}` }, children);
+  return el("div", { class: cls }, children);
 }
 
 // 5×5 diagram of a 75-ball pattern (free centre square marked ★). When a
 // pattern can be won several ways (Any Line, Crazy patterns…) all of its
 // masks are stacked and a shared ticker shows one at a time, so every
 // diagram on screen stays in step and survives re-renders. Returns null for
-// stages without a diagram (90-ball).
+// an unknown stage id.
 export function patternDiagram(stage, cls = "") {
   const masks = patternMasks(stage);
   return masks ? maskDiagram(masks, cls) : null;

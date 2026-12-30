@@ -1,5 +1,5 @@
-// Custom 75-ball patterns designed in the editor, saved on this device (own
-// localStorage key, like settings.js), plus the lookups every screen uses to
+// Custom patterns designed in the editor, saved on this device (own
+// localStorage key), plus the lookups every screen uses to
 // get a stage's name and diagram masks whether it's built-in or custom.
 //
 // Deleting a custom pattern only hides it from the library: its record is
@@ -104,24 +104,32 @@ function customMasks(p) {
   return p.crazy ? rotations(m) : [m];
 }
 
-// Diagram masks for any 75-ball stage id, or null (90-ball stages have none).
+// A program can play the same pattern twice in one game as "fullCard~2":
+// the suffix only keeps stage ids unique; lookups use the base id.
+export function baseId(id) {
+  return typeof id === "string" ? id.split("~")[0] : id;
+}
+
+// Diagram masks for any stage id, or null if unknown.
 export function patternMasks(id) {
+  id = baseId(id);
   if (LIBRARY_BY_ID[id]) return LIBRARY_BY_ID[id].masks;
   const p = getCustom(id);
   return p ? customMasks(p) : null;
 }
 
 export function patternInfo(id) {
+  id = baseId(id);
   if (LIBRARY_BY_ID[id]) return LIBRARY_BY_ID[id];
   const p = getCustom(id);
   if (!p) return null;
   return { id, group: "custom", custom: true, crazy: p.crazy, name: { en: p.name, es: p.name } };
 }
 
-// Display name in `lang`, or null when `id` isn't a 75-ball pattern.
+// Display name in `lang`, or null when `id` isn't a known pattern.
 export function patternName(id, lang, fallback = "?") {
   const info = patternInfo(id);
-  if (!info) return isCustom(id) ? fallback : null;
+  if (!info) return isCustom(baseId(id)) ? fallback : null;
   return info.name[lang] || info.name.en || fallback;
 }
 

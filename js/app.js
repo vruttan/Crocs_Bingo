@@ -2,35 +2,30 @@
 // views call, and picks the view for state.phase. Views never mutate state
 // directly.
 //
-// `ui` holds transient, non-persisted UI state (auto-call running, open
-// overlays). Auto-call deliberately does not survive a reload: after a crash
-// the caller should resume calling consciously, not have balls fire on load.
+// `ui` holds transient, non-persisted UI state (open overlays). The caller
+// calls every ball themselves; the app only displays them.
 
 import * as Store from "./state.js";
 import * as Game from "./game.js";
 import * as I18n from "./i18n.js";
-import * as Settings from "./settings.js";
-import * as Speech from "./speech.js";
 import * as WakeLock from "./wakelock.js";
-import { callPhrase } from "./calls.js";
-import { GAME_TYPES } from "./patterns.js";
 import * as Patterns from "./pattern-store.js";
 import * as Github from "./github.js";
 import * as Sync from "./pattern-sync.js";
+import * as Programs from "./programs.js";
 import { showConfirm } from "./ui/render.js";
 import { renderSetup } from "./ui/setup-view.js";
 import { renderCaller } from "./ui/caller-view.js";
 import { renderGameOver } from "./ui/gameover-view.js";
 
 const root = document.getElementById("app");
-const { t, stageName } = I18n;
+const { t, stageName, gameTitle } = I18n;
 
 let state = Store.load() || Store.createInitialState();
 let swRegistration = null;
 let updatePending = false; // a new version is ready but a game is live
 
 const ui = {
-  autoRunning: false,
   check: null, // { marked: number[] } while checking a claim
   winner: false, // winner overlay open
   menuOpen: false,
@@ -39,13 +34,10 @@ const ui = {
   picker: false, // 75-ball pattern library open (setup screen)
   editor: null, // { id, name, cells: bool[5][5], crazy, error } while designing a pattern
   sync: { state: "idle", kind: null, status: null, at: null }, // custom-pattern sync status
+  programEdit: false, // program games show move/remove buttons
 };
 
 const emptyCells = () => Array.from({ length: 5 }, () => new Array(5).fill(false));
-
-let autoToken = 0;
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function persistAndRender() {
   Store.save(state);
@@ -53,37 +45,21 @@ function persistAndRender() {
   if (updatePending && state.phase !== "playing") window.location.reload();
 }
 
-function say(text) {
-  return Speech.say(text, I18n.getLanguage());
-}
-
-function speakBall(n) {
-  return say(callPhrase(n, I18n.getLanguage(), Settings.get().nicknames, state.game.type));
-}
-
 function overlayOpen() {
   return Boolean(ui.check || ui.winner || ui.menuOpen || document.querySelector("body > .modal-overlay"));
 }
 
-function stopAuto() {
-  ui.autoRunning = false;
-  autoToken++;
-}
-
-async function runAuto(token) {
-  while (ui.autoRunning && token === autoToken && state.phase === "playing" && Game.canDraw(state.game)) {
-    await app.nextBall();
-    if (token !== autoToken) return;
-    await sleep(Settings.get().autoInterval * 1000);
-  }
-  if (token === autoToken && ui.autoRunning) {
-    ui.autoRunning = false;
-    render();
-  }
+// The program being run and its next game, or nulls (free play). A
+// program deleted on this device simply ends the run.
+function runningProgram() {
+  const program = state.program && Programs.getProgram(state.program.id);
+  if (!program) return { program: null, next: null };
+  return { program, next: Programs.getGame(program, state.program.nextGameId) };
 }
 
 const app = {
   rerender: render,
+  runningProgram,
 
   setLanguage(lang) {
     I18n.setLanguage(lang);
@@ -91,20 +67,10 @@ const app = {
   },
 
   // ---- setup ----
-  setGameType(type) {
-    state.config.type = type;
-    persistAndRender();
-  },
-  // 90-ball: tick prizes on/off (order is fixed). 75-ball: add to the end
-  // of the line-up / remove, keeping the caller's order.
+  // Add to the end of the line-up / remove, keeping the caller's order.
   toggleStage(stage, on) {
-    const cfg = Store.typeConfig(state);
-    const def = GAME_TYPES[state.config.type];
-    if (def.fixedOrder) {
-      const set = new Set(cfg.stages);
-      on ? set.add(stage) : set.delete(stage);
-      cfg.stages = def.stages.filter((s) => set.has(s));
-    } else if (on && !cfg.stages.includes(stage)) {
+    const cfg = state.config;
+    if (on && !cfg.stages.includes(stage)) {
       cfg.stages.push(stage);
     } else if (!on) {
       cfg.stages = cfg.stages.filter((s) => s !== stage);
@@ -112,7 +78,7 @@ const app = {
     persistAndRender();
   },
   moveStage(stage, delta) {
-    const list = Store.typeConfig(state).stages;
+    const list = state.config.stages;
     const i = list.indexOf(stage);
     const j = i + delta;
     if (i < 0 || j < 0 || j >= list.length) return;
@@ -120,7 +86,7 @@ const app = {
     persistAndRender();
   },
 
-  // ---- 75-ball pattern library + editor ----
+  // ---- pattern library + editor ----
   openPicker() {
     ui.picker = true;
     render();
@@ -167,21 +133,21 @@ const app = {
       return;
     }
     ui.editor = null;
-    const cfg = Store.typeConfig(state);
-    if (isNew && state.config.type === "75" && !cfg.stages.includes(saved.id)) cfg.stages.push(saved.id);
+    const cfg = state.config;
+    if (isNew && !cfg.stages.includes(saved.id)) cfg.stages.push(saved.id);
     persistAndRender();
   },
   deleteCustomPattern(id) {
     showConfirm(t("deletePatternConfirm", { name: stageName(id) }), () => {
       Patterns.deleteCustom(id);
-      const cfg = state.config.byType["75"];
+      const cfg = state.config;
       cfg.stages = cfg.stages.filter((s) => s !== id);
       ui.editor = null;
       persistAndRender();
     });
   },
   setPrize(stage, value) {
-    Store.typeConfig(state).prizes[stage] = value;
+    state.config.prizes[stage] = value;
     Store.save(state); // no re-render: keep focus in the text field
   },
   newSession() {
@@ -192,25 +158,95 @@ const app = {
       persistAndRender();
     });
   },
-  testVoice() {
-    Speech.say(t("testVoicePhrase"), I18n.getLanguage(), { force: true });
+  // ---- saved programs ----
+  runProgram(id) {
+    const program = Programs.getProgram(id);
+    if (!program || program.games.length === 0) return;
+    state.program = { id, nextGameId: program.games[0].id, played: [] };
+    ui.programEdit = false;
+    persistAndRender();
   },
-  changeAutoInterval(delta) {
-    Settings.update({ autoInterval: Settings.get().autoInterval + delta });
+  stopProgram() {
+    state.program = null;
+    persistAndRender();
+  },
+  chooseProgramGame(gameId) {
+    if (!state.program) return;
+    state.program.nextGameId = gameId;
+    persistAndRender();
+  },
+  setProgramPrize(programId, gameId, stageId, value) {
+    Programs.setPrize(programId, gameId, stageId, value); // no re-render: keep focus
+  },
+  toggleProgramEdit() {
+    ui.programEdit = !ui.programEdit;
+    render();
+  },
+  moveProgramGame(programId, gameId, delta) {
+    Programs.moveGame(programId, gameId, delta);
+    render();
+  },
+  removeProgramGame(programId, gameId) {
+    const game = Programs.getGame(Programs.getProgram(programId), gameId);
+    showConfirm(t("removeGameConfirm", { title: game?.title || "" }), () => {
+      const program = Programs.getProgram(programId);
+      if (state.program?.id === programId && state.program.nextGameId === gameId) {
+        state.program.nextGameId = Programs.gameAfter(program, gameId)?.id ?? null;
+      }
+      Programs.removeGame(programId, gameId);
+      persistAndRender();
+    });
+  },
+  deleteProgram(id) {
+    showConfirm(t("deleteProgramConfirm", { name: Programs.getProgram(id)?.name || "" }), () => {
+      Programs.deleteProgram(id);
+      if (state.program?.id === id) state.program = null;
+      persistAndRender();
+    });
+  },
+  restoreSaturday() {
+    const exists = Boolean(Programs.getProgram(Programs.SATURDAY_ID));
+    const restore = () => {
+      Programs.restoreSaturday();
+      if (state.program?.id === Programs.SATURDAY_ID) state.program = null;
+      persistAndRender();
+    };
+    exists ? showConfirm(t("restoreSaturdayConfirm"), restore) : restore();
+  },
+  // Saves the free-play line-up on the setup screen as a new program game.
+  saveSetupToProgram(programId, newName, title) {
+    const cfg = state.config;
+    if (cfg.stages.length === 0) return;
+    const { program } = Programs.addGame(programId, newName || t("newProgramName"), {
+      title: title.trim() || t("gameN", { n: (Programs.getProgram(programId)?.games.length ?? 0) + 1 }),
+      stages: cfg.stages.map((id) => ({ id, label: "", prize: cfg.prizes[id] || "" })),
+    });
+    ui.savedTo = program.name;
     render();
   },
 
   startGame() {
-    const cfg = Store.typeConfig(state);
-    if (cfg.stages.length === 0) return;
-    Object.assign(ui, { picker: false, editor: null });
-    Speech.unlock();
+    const { program, next } = runningProgram();
+    let setup;
+    if (next) {
+      setup = Programs.gameSetup(next);
+    } else {
+      const cfg = state.config;
+      if (cfg.stages.length === 0) return;
+      setup = { stages: cfg.stages, prizes: cfg.prizes, labels: {} };
+    }
+    Object.assign(ui, { picker: false, editor: null, savedTo: null });
     WakeLock.acquire();
-    state.game = Game.createGame(Store.nextGameNumber(state), state.config.type, cfg.stages, cfg.prizes);
+    const game = Game.createGame(Store.nextGameNumber(state), setup.stages, setup.prizes);
+    if (next) {
+      Object.assign(game, { title: next.title, labels: setup.labels, note: next.note || "" });
+      state.program.played = [...new Set([...state.program.played, next.id])];
+      state.program.nextGameId = Programs.gameAfter(program, next.id)?.id ?? null;
+    }
+    state.game = game;
     state.phase = "playing";
     Object.assign(ui, { check: null, winner: false, menuOpen: false });
     persistAndRender();
-    say(t("speakStart", { n: state.game.number, stage: stageName(Game.currentStage(state.game)) }));
   },
 
   // ---- calling ----
@@ -221,43 +257,20 @@ const app = {
     ui.justDrawn = true;
     persistAndRender();
     ui.justDrawn = false;
-    await speakBall(n);
-  },
-  toggleAuto() {
-    if (ui.autoRunning) {
-      stopAuto();
-      render();
-      return;
-    }
-    if (!Game.canDraw(state.game)) return;
-    Speech.unlock();
-    ui.autoRunning = true;
-    render();
-    runAuto(autoToken);
-  },
-  repeatCall() {
-    const n = Game.lastCalled(state.game);
-    if (n != null) speakBall(n);
   },
   undo() {
     const n = Game.lastCalled(state.game);
     if (!Game.canUndo(state.game)) return;
-    stopAuto();
-    render();
     showConfirm(t("undoConfirm", { n }), () => {
       Game.undoLast(state.game);
-      Speech.cancel();
       persistAndRender();
     });
   },
 
   // ---- claim check ----
   openCheck() {
-    stopAuto();
-    Speech.cancel();
     ui.check = { marked: [] };
     render();
-    say(t("speakCheck"));
   },
   toggleCheckNumber(n) {
     const m = ui.check.marked;
@@ -271,15 +284,12 @@ const app = {
   rejectClaim() {
     ui.check = null;
     render();
-    say(t("speakInvalid"));
   },
   confirmWin() {
-    const stage = Game.currentStage(state.game);
     Game.awardWinner(state.game);
     ui.check = null;
     ui.winner = true;
     persistAndRender();
-    say(t("speakWinner", { stage: stageName(stage) }));
   },
   setWinnerNote(note) {
     Game.setLastWinnerNote(state.game, note);
@@ -298,12 +308,10 @@ const app = {
       return;
     }
     persistAndRender();
-    say(t("speakContinue", { stage: stageName(Game.currentStage(state.game)) }));
   },
 
   // ---- menu / end ----
   openMenu() {
-    stopAuto();
     ui.menuOpen = true;
     render();
   },
@@ -312,7 +320,7 @@ const app = {
     render();
   },
   endGameEarly() {
-    showConfirm(t("endGameConfirm", { n: state.game.number }), () => {
+    showConfirm(t("endGameConfirm", { title: gameTitle(state.game) }), () => {
       ui.menuOpen = false;
       Game.finishGame(state.game);
       finishGame();
@@ -383,7 +391,6 @@ function renderIfSafe() {
 Patterns.onLocalChange(runSync);
 
 function finishGame() {
-  stopAuto();
   state.session.games.push(Game.summarize(state.game));
   state.phase = "gameOver";
   persistAndRender();
@@ -413,11 +420,7 @@ document.addEventListener("keydown", (e) => {
   const key = e.key;
   if (key === " " || key === "Enter" || key === "ArrowRight" || key === "PageDown" || key === "ArrowDown") {
     e.preventDefault(); // also stops Space "clicking" a focused button twice
-    if (!ui.autoRunning) app.nextBall();
-  } else if (key === "a" || key === "A") {
-    app.toggleAuto();
-  } else if (key === "r" || key === "R") {
-    app.repeatCall();
+    app.nextBall();
   }
 });
 

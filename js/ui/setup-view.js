@@ -1,43 +1,32 @@
-// Setup screen: game type, prizes/patterns for the next game, caller
-// settings, session record. For 75-ball it also hosts the pattern library
-// picker and the custom pattern editor (overlays driven by app.js's `ui`).
+// Setup screen. Two modes:
+// - running a saved program (programs.js): the program's next game, ready to
+//   start, and the whole schedule to pick from;
+// - free play: the saved programs, the patterns and prizes for the next
+//   game (with the pattern library picker and custom pattern editor
+//   overlays, driven by app.js's `ui`), and saving that line-up into a
+//   program.
+// Plus tonight's record in both.
 
 import { el, mount, topBar, patternDiagram, maskDiagram } from "./render.js";
-import { t, stageName, getLanguage } from "../i18n.js";
-import { GAME_TYPES, TYPE_IDS, LIBRARY, PATTERN_GROUPS, rotations } from "../patterns.js";
+import { t, stageName, stageLabel, gameTitle, getLanguage } from "../i18n.js";
+import { LIBRARY, PATTERN_GROUPS, rotations } from "../patterns.js";
 import * as Patterns from "../pattern-store.js";
-import { nextGameNumber, typeConfig } from "../state.js";
-import { settingsPanel } from "./settings-panel.js";
+import { nextGameNumber } from "../state.js";
 import * as Github from "../github.js";
+import * as Programs from "../programs.js";
 
 export function renderSetup(root, state, app, ui) {
   const n = nextGameNumber(state);
-  const type = state.config.type;
-  const cfg = typeConfig(state);
+  const cfg = state.config;
   const { stages } = cfg;
 
-  const typePicker = el(
-    "div",
-    { class: "type-picker", role: "group", "aria-label": t("gameType") },
-    TYPE_IDS.map((id) =>
-      el(
-        "button",
-        { class: `type-btn${id === type ? " active" : ""}`, type: "button", "aria-pressed": String(id === type), onclick: () => app.setGameType(id) },
-        [el("span", { class: "type-name", text: t(`type_${id}`) }), el("span", { class: "type-hint", text: t(`typeHint_${id}`) })]
-      )
-    )
-  );
-
   const games = state.session.games;
+  const { program, next } = app.runningProgram();
 
-  const page = el("div", { class: "page" }, [
-    topBar(app, [el("span", { class: "pill", text: t("setupTitle") })]),
-    el("main", { class: "setup" }, [
-      el("div", { class: "setup-col" }, [
+  const freePlay = [
         el("section", { class: "card hero-card" }, [
           el("img", { class: "hero-logo", src: "Images/logo.jpeg", alt: "" }),
           el("h1", { text: t("nextUp", { n }) }),
-          typePicker,
           el("button", {
             class: "primary huge",
             type: "button",
@@ -47,7 +36,16 @@ export function renderSetup(root, state, app, ui) {
           }),
           stages.length === 0 && el("p", { class: "warn", text: t("atLeastOneStage") }),
         ]),
-        type === "75" ? patternLineup(cfg, app) : prizeList90(cfg, app),
+        programsCard(app),
+        patternLineup(cfg, app),
+        saveToProgramCard(stages.length > 0, app, ui),
+  ];
+
+  const page = el("div", { class: "page" }, [
+    topBar(app, [el("span", { class: "pill", text: program ? program.name : t("setupTitle") })]),
+    el("main", { class: "setup" }, [
+      el("div", { class: "setup-col" }, [
+        ...(program ? programRunCards(state, program, next, app, ui) : freePlay),
         el("section", { class: "card" }, [
           el("h2", { text: t("sessionTitle") }),
           games.length === 0
@@ -55,13 +53,12 @@ export function renderSetup(root, state, app, ui) {
             : el(
                 "ul",
                 { class: "session-list" },
-                games.map((g) => el("li", {}, [el("strong", { text: t("sessionGameLine", { n: g.number, type: t(`type_${g.type || "90"}`), balls: g.calls.length }) }), winnersText(g)]))
+                games.map((g) => el("li", {}, [el("strong", { text: t("sessionGameLine", { title: gameTitle(g), balls: g.calls.length }) }), winnersText(g)]))
               ),
           games.length > 0 && el("button", { class: "secondary", type: "button", text: t("newSession"), onclick: () => app.newSession() }),
         ]),
       ]),
       el("div", { class: "setup-col" }, [
-        settingsPanel(app),
         syncCard(app, ui.sync),
         el("section", { class: "card" }, [
           el("p", { class: "muted small", text: t("keyboardHint") }),
@@ -70,8 +67,8 @@ export function renderSetup(root, state, app, ui) {
         ]),
       ]),
     ]),
-    type === "75" && ui.picker && !ui.editor && pickerOverlay(stages, app),
-    type === "75" && ui.editor && editorOverlay(ui.editor, app),
+    !program && ui.picker && !ui.editor && pickerOverlay(stages, app),
+    !program && ui.editor && editorOverlay(ui.editor, app),
   ]);
   mount(root, page);
 }
@@ -86,24 +83,7 @@ const prizeInput = (cfg, stage, app, disabled = false) =>
     oninput: (e) => app.setPrize(stage, e.target.value),
   });
 
-// 90-ball: fixed One Line → Two Lines → Full House, each can be ticked off.
-function prizeList90(cfg, app) {
-  return el("section", { class: "card" }, [
-    el("h2", { text: t("prizesTitle") }),
-    el("p", { class: "muted small", text: t("prizesHint") }),
-    ...GAME_TYPES["90"].stages.map((stage) =>
-      el("div", { class: "stage-row" }, [
-        el("label", { class: "check-row" }, [
-          el("input", { type: "checkbox", checked: cfg.stages.includes(stage), onchange: (e) => app.toggleStage(stage, e.target.checked) }),
-          el("span", { class: "stage-name", text: stageName(stage) }),
-        ]),
-        prizeInput(cfg, stage, app, !cfg.stages.includes(stage)),
-      ])
-    ),
-  ]);
-}
-
-// 75-ball: an ordered line-up of patterns picked from the library.
+// The ordered line-up of patterns picked from the library.
 function patternLineup(cfg, app) {
   const lang = getLanguage();
   const list = cfg.stages;
@@ -256,6 +236,127 @@ export function winnersText(g) {
   return el(
     "span",
     {},
-    g.winners.map((w) => ` · ${stageName(w.stage)}: ${w.note ? `${w.note}, ` : ""}${t("winnerLine", { count: w.ballCount, n: w.number })}`)
+    g.winners.map((w) => ` · ${stageLabel(w.stage, g)}: ${w.note ? `${w.note}, ` : ""}${t("winnerLine", { count: w.ballCount, n: w.number })}`)
   );
+}
+
+// ---- saved programs ----
+
+const stageSummary = (game) => game.stages.map((st) => st.label || stageName(st.id)).join(" · ");
+
+// Running a program: the next game ready to start (prizes editable), then
+// the whole schedule — tap any game to play it next.
+function programRunCards(state, program, next, app, ui) {
+  const played = new Set(state.program.played);
+  const nextCard = next
+    ? el("section", { class: "card hero-card" }, [
+        el("img", { class: "hero-logo", src: "Images/logo.jpeg", alt: "" }),
+        el("p", { class: "muted", text: t("nextUpLabel") }),
+        el("h1", { text: next.title }),
+        next.note && el("p", { class: "program-note", text: next.note }),
+        el(
+          "ol",
+          { class: "lineup" },
+          next.stages.map((st) =>
+            el("li", { class: "lineup-row program-stage" }, [
+              patternDiagram(st.id, "pd-row") || el("span", {}),
+              el("span", { class: "stage-name" }, [
+                st.label || stageName(st.id),
+                Patterns.patternHint(st.id, getLanguage()) && el("small", { class: "muted block", text: Patterns.patternHint(st.id, getLanguage()) }),
+              ]),
+              el("input", {
+                type: "text",
+                class: "prize-input",
+                placeholder: t("prizePlaceholder"),
+                value: st.prize || "",
+                oninput: (e) => app.setProgramPrize(program.id, next.id, st.id, e.target.value),
+              }),
+            ])
+          )
+        ),
+        el("button", { class: "primary huge", type: "button", text: t("startProgramGame", { title: next.title }), onclick: () => app.startGame() }),
+      ])
+    : el("section", { class: "card hero-card" }, [
+        el("img", { class: "hero-logo", src: "Images/logo.jpeg", alt: "" }),
+        el("h1", { text: t("programComplete", { name: program.name }) }),
+        el("p", { class: "muted", text: t("programCompleteHint") }),
+      ]);
+
+  const rows = [];
+  program.games.forEach((game, i) => {
+    if (game.breakBefore) rows.push(el("li", { class: "program-break", text: game.breakBefore }));
+    const isNext = next && game.id === next.id;
+    const status = isNext ? "▶" : played.has(game.id) ? "✓" : "";
+    rows.push(
+      el("li", { class: `program-game${isNext ? " next" : ""}${played.has(game.id) ? " played" : ""}` }, [
+        el("span", { class: "program-status", text: status }),
+        el("span", { class: "program-game-name" }, [el("strong", { text: game.title }), el("small", { class: "muted block", text: stageSummary(game) })]),
+        ui.programEdit
+          ? el("div", { class: "lineup-actions" }, [
+              el("button", { class: "secondary icon-btn", type: "button", disabled: i === 0, "aria-label": t("moveUp"), onclick: () => app.moveProgramGame(program.id, game.id, -1) }, "▲"),
+              el("button", { class: "secondary icon-btn", type: "button", disabled: i === program.games.length - 1, "aria-label": t("moveDown"), onclick: () => app.moveProgramGame(program.id, game.id, 1) }, "▼"),
+              el("button", { class: "secondary icon-btn", type: "button", "aria-label": t("remove"), onclick: () => app.removeProgramGame(program.id, game.id) }, "✕"),
+            ])
+          : !isNext && el("button", { class: "secondary", type: "button", text: t("playNext"), onclick: () => app.chooseProgramGame(game.id) }),
+      ])
+    );
+  });
+
+  return [
+    nextCard,
+    el("section", { class: "card" }, [
+      el("h2", { text: program.name }),
+      el("p", { class: "muted small", text: t("programScheduleHint") }),
+      el("ol", { class: "program-list" }, rows),
+      el("div", { class: "row-actions start" }, [
+        el("button", { class: "secondary", type: "button", text: ui.programEdit ? t("done") : t("editProgram"), onclick: () => app.toggleProgramEdit() }),
+        el("button", { class: "secondary", type: "button", text: t("stopProgram"), onclick: () => app.stopProgram() }),
+      ]),
+    ]),
+  ];
+}
+
+// Free play: the saved programs, ready to run.
+function programsCard(app) {
+  const list = Programs.listPrograms();
+  return el("section", { class: "card" }, [
+    el("h2", { text: t("programsTitle") }),
+    el("p", { class: "muted small", text: t("programsHint") }),
+    list.length === 0
+      ? el("p", { class: "muted", text: t("noPrograms") })
+      : el(
+          "ul",
+          { class: "program-list" },
+          list.map((p) =>
+            el("li", { class: "program-game" }, [
+              el("span", { class: "program-game-name" }, [el("strong", { text: p.name }), el("small", { class: "muted block", text: t("programGameCount", { n: p.games.length }) })]),
+              el("div", { class: "lineup-actions" }, [
+                el("button", { class: "primary", type: "button", disabled: p.games.length === 0, text: t("runProgram"), onclick: () => app.runProgram(p.id) }),
+                el("button", { class: "secondary icon-btn", type: "button", "aria-label": t("deleteProgram"), onclick: () => app.deleteProgram(p.id) }, "✕"),
+              ]),
+            ])
+          )
+        ),
+    el("button", { class: "secondary", type: "button", text: t("restoreSaturday"), onclick: () => app.restoreSaturday() }),
+  ]);
+}
+
+// Free play: save the line-up above as a game in a program (new or existing).
+function saveToProgramCard(canSave, app, ui) {
+  const list = Programs.listPrograms();
+  const NEW = "";
+  const newName = el("input", { type: "text", class: "prize-input", placeholder: t("newProgramNamePlaceholder"), hidden: list.length > 0 });
+  const select = el(
+    "select",
+    { onchange: (e) => (newName.hidden = e.target.value !== NEW) },
+    [...list.map((p) => el("option", { value: p.id, text: p.name })), el("option", { value: NEW, text: t("newProgramOption") })]
+  );
+  const title = el("input", { type: "text", class: "prize-input", placeholder: t("gameTitlePlaceholder") });
+  return el("section", { class: "card" }, [
+    el("h2", { text: t("saveToProgramTitle") }),
+    el("p", { class: "muted small", text: t("saveToProgramHint") }),
+    el("div", { class: "save-program" }, [select, newName, title]),
+    el("button", { class: "primary", type: "button", disabled: !canSave, text: t("saveToProgram"), onclick: () => app.saveSetupToProgram(select.value, newName.value, title.value) }),
+    ui.savedTo && el("p", { class: "sync-status ok", text: `✓ ${t("savedToProgram", { name: ui.savedTo })}` }),
+  ]);
 }

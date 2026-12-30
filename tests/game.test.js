@@ -3,10 +3,9 @@
 
 import * as Game from "../js/game.js";
 import { shuffle, randomInt, range } from "../js/util.js";
-import { NICKNAMES_EN, callPhrase, displayNickname } from "../js/calls.js";
-import { GAME_TYPES, LIBRARY, LIBRARY_BY_ID, PATTERN_GROUPS, letterFor, rotations, rotate, mask, maskKey } from "../js/patterns.js";
+import { LIBRARY, LIBRARY_BY_ID, PATTERN_GROUPS, letterFor, rotations, rotate, mask, maskKey } from "../js/patterns.js";
 
-const UK = GAME_TYPES["90"].stages;
+const THREE = ["anyLine", "outsideEdge", "fullCard"];
 
 let passCount = 0;
 const failures = [];
@@ -45,36 +44,36 @@ test("shuffle is roughly uniform (first position)", () => {
   for (const c of counts) assert(Math.abs(c - trials / 10) < trials / 10 * 0.12, `skewed: ${counts}`);
 });
 
-test("createGame: full order, stages filtered and ordered", () => {
-  const g = Game.createGame(1, "90", ["fullHouse", "oneLine"], { oneLine: "£5" });
-  assert(g.order.length === 90 && new Set(g.order).size === 90, "order");
-  assert(g.stages.join() === "oneLine,fullHouse", `stages ${g.stages}`);
-  assert(g.prizes.oneLine === "£5" && g.prizes.fullHouse === "", "prizes");
-  assert(Game.currentStage(g) === "oneLine", "first stage");
+test("createGame: full order, stages kept in the caller's order", () => {
+  const g = Game.createGame(1, ["fullCard", "anyLine", "fullCard", ""], { anyLine: "100 Pesos" });
+  assert(g.order.length === 75 && new Set(g.order).size === 75 && g.total === 75, "order");
+  assert(g.stages.join() === "fullCard,anyLine", `stages ${g.stages}`);
+  assert(g.prizes.anyLine === "100 Pesos" && g.prizes.fullCard === "", "prizes");
+  assert(Game.currentStage(g) === "fullCard", "first stage");
 });
 
 test("createGame requires a stage", () => {
   let threw = false;
   try {
-    Game.createGame(1, "90", []);
+    Game.createGame(1, []);
   } catch {
     threw = true;
   }
   assert(threw, "should throw");
 });
 
-test("drawing all 90 balls calls every number once, then stops", () => {
-  const g = Game.createGame(1, "90", UK);
+test("drawing all 75 balls calls every number once, then stops", () => {
+  const g = Game.createGame(1, THREE);
   const seen = [];
-  for (let i = 0; i < 90; i++) seen.push(Game.drawNext(g));
-  assert(new Set(seen).size === 90, "unique");
-  assert(Game.drawNext(g) === null, "91st draw should be null");
+  for (let i = 0; i < 75; i++) seen.push(Game.drawNext(g));
+  assert(new Set(seen).size === 75 && seen.every((n) => n >= 1 && n <= 75), "unique 1–75");
+  assert(Game.drawNext(g) === null, "76th draw should be null");
   assert(!Game.canDraw(g) && Game.remaining(g) === 0, "exhausted");
   assert(Game.isCalled(g, 45), "isCalled");
 });
 
 test("undo takes back the last ball and redraw gives it again", () => {
-  const g = Game.createGame(1, "90", UK);
+  const g = Game.createGame(1, THREE);
   Game.drawNext(g);
   const b = Game.drawNext(g);
   assert(Game.undoLast(g) === b, "undo returns ball");
@@ -83,7 +82,7 @@ test("undo takes back the last ball and redraw gives it again", () => {
 });
 
 test("cannot undo past an awarded win", () => {
-  const g = Game.createGame(1, "90", UK);
+  const g = Game.createGame(1, THREE);
   for (let i = 0; i < 10; i++) Game.drawNext(g);
   Game.awardWinner(g, "Ann");
   assert(!Game.canUndo(g) && Game.undoLast(g) === null, "blocked on the winning ball");
@@ -92,11 +91,11 @@ test("cannot undo past an awarded win", () => {
   assert(Game.canUndo(g), "next ball can be undone");
   Game.undoLast(g);
   assert(!Game.canUndo(g), "blocked again at the win");
-  assert(!Game.canUndo(Game.createGame(2, "90", ["oneLine"])), "nothing to undo at start");
+  assert(!Game.canUndo(Game.createGame(2, ["anyLine"])), "nothing to undo at start");
 });
 
 test("checkClaim reports called / not called / last ball", () => {
-  const g = Game.createGame(1, "90", UK);
+  const g = Game.createGame(1, THREE);
   for (let i = 0; i < 20; i++) Game.drawNext(g);
   const called = Game.calledNumbers(g);
   const uncalled = g.order.slice(20, 22);
@@ -113,21 +112,21 @@ test("checkClaim reports called / not called / last ball", () => {
 });
 
 test("stages progress, shared winners, game completes after last stage", () => {
-  const g = Game.createGame(3, "90", UK);
+  const g = Game.createGame(3, THREE);
   for (let i = 0; i < 15; i++) Game.drawNext(g);
   Game.awardWinner(g, "A");
   Game.awardWinner(g, "B");
-  assert(Game.winnersFor(g, "oneLine").length === 2, "shared line");
-  assert(Game.nextStage(g) === "twoLines", "next stage");
+  assert(Game.winnersFor(g, "anyLine").length === 2, "shared line");
+  assert(Game.nextStage(g) === "outsideEdge", "next stage");
   Game.advanceStage(g);
-  assert(Game.currentStage(g) === "twoLines", "two lines");
+  assert(Game.currentStage(g) === "outsideEdge", "frame");
   Game.drawNext(g);
   Game.awardWinner(g);
   Game.setLastWinnerNote(g, "Ticket 12");
   Game.advanceStage(g);
   Game.drawNext(g);
   Game.awardWinner(g, "C");
-  assert(Game.nextStage(g) === null, "no stage after full house");
+  assert(Game.nextStage(g) === null, "no stage after full card");
   Game.advanceStage(g);
   assert(g.status === "complete" && g.endedAt, "complete");
   assert(Game.drawNext(g) === null && Game.awardWinner(g) === null, "locked after completion");
@@ -138,42 +137,13 @@ test("stages progress, shared winners, game completes after last stage", () => {
 
 test("deterministic order with injected rand", () => {
   const rand = () => 0;
-  const a = Game.createGame(1, "90", ["oneLine"], {}, rand);
-  const b = Game.createGame(1, "90", ["oneLine"], {}, rand);
+  const a = Game.createGame(1, ["anyLine"], {}, rand);
+  const b = Game.createGame(1, ["anyLine"], {}, rand);
   assert(a.order.join() === b.order.join(), "same order");
 });
 
-test("nicknames cover 1–90", () => {
-  assert(NICKNAMES_EN.length === 91, `length ${NICKNAMES_EN.length}`);
-  for (let n = 1; n <= 90; n++) assert(typeof NICKNAMES_EN[n] === "string" && NICKNAMES_EN[n].length > 0, `missing ${n}`);
-});
-
-test("call phrases", () => {
-  assert(callPhrase(22, "en", true) === "Two little ducks… 22.", callPhrase(22, "en", true));
-  assert(callPhrase(22, "en", false) === "2, 2… 22.", callPhrase(22, "en", false));
-  assert(callPhrase(7, "en", false) === "On its own, number 7.", callPhrase(7, "en", false));
-  assert(callPhrase(7, "es", true) === "Solo el 7.", callPhrase(7, "es", true));
-  assert(callPhrase(45, "es", true) === "4, 5… 45.", callPhrase(45, "es", true));
-  assert(displayNickname(88, "es", true) === null, "no nicknames in Spanish");
-  assert(displayNickname(88, "en", false) === null, "nicknames off");
-});
-
-test("75-ball: 75 unique balls, patterns ordered, then stops", () => {
-  const g = Game.createGame(1, "75", ["fourCorners", "fullCard"]);
-  assert(g.total === 75 && g.type === "75", "type/total");
-  assert(g.stages.join() === "fourCorners,fullCard", `stages ${g.stages}`);
-  const seen = [];
-  for (let i = 0; i < 75; i++) seen.push(Game.drawNext(g));
-  assert(new Set(seen).size === 75 && seen.every((n) => n >= 1 && n <= 75), "unique 1–75");
-  assert(Game.drawNext(g) === null && Game.remaining(g) === 0, "stops at 75");
-  assert(Game.summarize(g).type === "75", "summary carries type");
-});
-
-test("75-ball letters and calls", () => {
+test("B-I-N-G-O letters", () => {
   assert([1, 15, 16, 30, 31, 45, 46, 60, 61, 75].map(letterFor).join("") === "BBIINNGGOO", "letter ranges");
-  assert(callPhrase(7, "en", true, "75") === "B… 7.", callPhrase(7, "en", true, "75"));
-  assert(callPhrase(64, "es", true, "75") === "O… 64.", callPhrase(64, "es", true, "75"));
-  assert(displayNickname(22, "en", true, "75") === null, "no UK nicknames in 75-ball");
 });
 
 test("pattern library: valid 5×5 masks, unique ids, known groups", () => {
@@ -189,8 +159,7 @@ test("pattern library: valid 5×5 masks, unique ids, known groups", () => {
     }
     assert(new Set(p.masks.map(maskKey)).size === p.masks.length, `repeated mask in ${p.id}`);
   }
-  // 75-ball ids must not collide with 90-ball stage ids (names are looked up by id)
-  for (const s of GAME_TYPES["90"].stages) assert(!LIBRARY_BY_ID[s], `collision ${s}`);
+  assert(LIBRARY.every((p) => !p.id.includes("~")), "~ is reserved for repeat suffixes");
 });
 
 test("library contents: classics, counts, rotations", () => {
@@ -200,6 +169,9 @@ test("library contents: classics, counts, rotations", () => {
   assert(LIBRARY_BY_ID.postageStamp.masks.length === 4, "stamp in each corner");
   assert(LIBRARY_BY_ID.crazyL.masks.length === 4 && LIBRARY_BY_ID.crazyT.masks.length === 4, "crazy rotations");
   for (const id of ["star", "diamond", "pyramid", "plus", "letterT", "letterH", "kite", "christmasTree"]) assert(LIBRARY_BY_ID[id], `missing ${id}`);
+  // Smashed Window, as on the venue's sheet: full card, one open square (4th row, G column).
+  assert(maskKey(LIBRARY_BY_ID.smashedWindow.masks[0]) === "#####/#####/#####/###.#/#####", "smashed window");
+  assert(LIBRARY_BY_ID.smashedWindow.masks.length === 1, "only the square shown, not any square");
   // ids saved by the previous version must still exist
   for (const id of ["anyLine", "fourCorners", "letterX", "postageStamp", "outsideEdge", "fullCard"]) assert(LIBRARY_BY_ID[id], `old id ${id}`);
 });
@@ -209,13 +181,6 @@ test("rotation helpers", () => {
   assert(maskKey(rotate(rotate(rotate(rotate(L))))) === maskKey(L), "4 turns = identity");
   assert(rotations(L).length === 4, "L has 4 rotations");
   assert(rotations(mask("#####", "#...#", "#...#", "#...#", "#####")).length === 1, "symmetric frame has 1");
-});
-
-test("75-ball keeps the caller's pattern order; 90-ball keeps standard order", () => {
-  const g75 = Game.createGame(1, "75", ["fullCard", "star", "anyLine", "star"]);
-  assert(g75.stages.join() === "fullCard,star,anyLine", `75 order ${g75.stages}`);
-  const g90 = Game.createGame(1, "90", ["fullHouse", "oneLine"]);
-  assert(g90.stages.join() === "oneLine,fullHouse", `90 order ${g90.stages}`);
 });
 
 // state.js only touches localStorage inside load()/save(), so a tiny
@@ -243,29 +208,76 @@ test("75-ball keeps the caller's pattern order; 90-ball keeps standard order", (
     assert(PS.patternName(p.id, "en") === "Printer" && PS.patternMasks(p.id), "still resolvable for history");
     assert(PS.patternName("oneLine", "en") === null && PS.patternMasks("oneLine") === null, "90-ball stages have no pattern");
     assert(PS.patternName("star", "es") === "Estrella", "library name");
-    const g = Game.createGame(1, "75", ["anyLine", p.id]);
+    const g = Game.createGame(1, ["anyLine", p.id]);
     assert(g.stages[1] === p.id, "custom pattern usable in a game");
   });
-  test("v1 saved state migrates to v2 without losing the game", () => {
-    const g = Game.createGame(4, "90", UK);
-    delete g.type;
-    delete g.total;
-    for (let i = 0; i < 12; i++) Game.drawNext(g);
-    store["crocs-bingo-state"] = JSON.stringify({
-      version: 1,
+  const Programs = await import("../js/programs.js");
+
+  test("Saturday program: seeded, every stage resolves to a pattern, games start", () => {
+    const sat = Programs.getProgram(Programs.SATURDAY_ID);
+    assert(sat && Programs.listPrograms()[0] === sat, "seeded first");
+    assert(sat.games.length === 9 && new Set(sat.games.map((g) => g.id)).size === 9, "8 games + bonanza, unique ids");
+    assert(sat.games.filter((g) => g.breakBefore).length === 1, "one break");
+    for (const pg of sat.games) {
+      const setup = Programs.gameSetup(pg);
+      for (const id of setup.stages) assert(PS.patternMasks(id) && PS.patternName(id, "en"), `${pg.id}: ${id} resolves`);
+      const g = Game.createGame(1, setup.stages, setup.prizes);
+      assert(g.stages.length === pg.stages.length, `${pg.id}: all stages kept`);
+    }
+    const sh4 = Programs.gameSetup(Programs.getGame(sat, "sh4"));
+    assert(sh4.stages.join() === "crazyL,smashedWindow,fullCard,fullCard~2", "same pattern twice via ~n");
+    assert(sh4.prizes["fullCard~2"] === "500 Pesos" && sh4.labels["fullCard~2"].includes("Consolation"), "suffixed prize/label");
+    assert(PS.baseId("fullCard~2") === "fullCard" && PS.patternMasks("fullCard~2") === LIBRARY_BY_ID.fullCard.masks, "suffix lookup");
+    assert(Programs.gameAfter(sat, "fh4").id === "sh1" && Programs.gameAfter(sat, "bonanza") === null, "order");
+  });
+
+  test("programs: edit, save line-ups, restore Saturday", () => {
+    Programs.setPrize(Programs.SATURDAY_ID, "fh1", "anyTwoLines", "150 Pesos");
+    assert(Programs.getGame(Programs.getProgram("saturday"), "fh1").stages[0].prize === "150 Pesos", "prize edited");
+    const { program, game } = Programs.addGame("", "Friday", { title: "Game 1", stages: [{ id: "anyLine", label: "", prize: "50 Pesos" }] });
+    assert(Programs.getProgram(program.id).games[0].id === game.id, "new program with game");
+    Programs.addGame(program.id, "", { title: "Game 2", stages: [{ id: "star", label: "", prize: "" }] });
+    Programs.moveGame(program.id, game.id, 1);
+    assert(Programs.getProgram(program.id).games.map((g) => g.title).join() === "Game 2,Game 1", "moved");
+    Programs.removeGame(program.id, game.id);
+    assert(Programs.getProgram(program.id).games.length === 1, "removed");
+    Programs.deleteProgram(Programs.SATURDAY_ID);
+    assert(!Programs.getProgram("saturday"), "deleted");
+    Programs.restoreSaturday();
+    const sat = Programs.getProgram("saturday");
+    assert(sat && Programs.listPrograms()[0] === sat && sat.games[0].stages[0].prize === "100 Pesos", "restored as printed");
+    assert(JSON.parse(store["crocs-bingo-programs"]).length === 2, "persisted");
+  });
+
+  test("program game summary keeps title and labels", () => {
+    const g = Game.createGame(2, ["anyLine"]);
+    Object.assign(g, { title: "First Half · Game 2", labels: { anyLine: "2A · One Line" } });
+    const sum = Game.summarize(g);
+    assert(sum.title === "First Half · Game 2" && sum.labels.anyLine === "2A · One Line", "summary");
+    assert(Game.summarize(Game.createGame(1, THREE)).title === null, "free play has no title");
+  });
+
+  test("v2 saved state (90 + 75-ball) migrates to 75-ball only", () => {
+    const g75 = { ...Game.createGame(4, ["anyLine"]), type: "75" };
+    for (let i = 0; i < 12; i++) Game.drawNext(g75);
+    const v2 = (game) => ({
+      version: 2,
       phase: "playing",
-      config: { stages: ["oneLine", "fullHouse"], prizes: { oneLine: "£5", twoLines: "", fullHouse: "£20" } },
-      session: { startedAt: "x", games: [{ number: 1, calls: [1, 2], winners: [] }] },
-      game: g,
+      config: { type: "90", byType: { 90: { stages: ["oneLine"], prizes: {} }, 75: { stages: ["star", "fullCard"], prizes: { star: "£5" } } } },
+      session: { startedAt: "x", games: [{ number: 1, type: "90", calls: [1], winners: [] }, { number: 2, type: "75", calls: [2], winners: [] }] },
+      game,
     });
-    const s = Store.load();
-    assert(s && s.version === 2 && s.phase === "playing", "loaded");
-    assert(s.config.type === "90" && s.config.byType["90"].prizes.fullHouse === "£20", "90 config kept");
-    assert(s.config.byType["75"].stages.length > 0, "75 defaults");
-    assert(s.game.type === "90" && s.game.total === 90 && Game.canDraw(s.game), "game typed");
-    assert(s.session.games[0].type === "90", "history typed");
-    s.config.type = "75";
-    assert(Store.typeConfig(s) === s.config.byType["75"], "typeConfig follows type");
+    store["crocs-bingo-state"] = JSON.stringify(v2(g75));
+    let s = Store.load();
+    assert(s && s.version === 3 && s.phase === "playing" && s.program === null, "loaded");
+    assert(s.config.stages.join() === "star,fullCard" && s.config.prizes.star === "£5", "75 line-up kept");
+    assert(s.session.games.length === 1 && s.session.games[0].number === 2, "90-ball history dropped");
+    assert(s.game.drawnCount === 12 && Game.canDraw(s.game), "75-ball game resumes");
+    store["crocs-bingo-state"] = JSON.stringify(v2({ ...g75, type: "90" }));
+    s = Store.load();
+    assert(s.game === null && s.phase === "setup", "90-ball game in progress dropped");
+    store["crocs-bingo-state"] = JSON.stringify({ version: 1, phase: "setup", config: {}, session: { games: [] } });
+    assert(Store.load() === null, "v1 (90-ball only) discarded");
   });
 }
 

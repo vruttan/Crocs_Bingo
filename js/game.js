@@ -1,4 +1,4 @@
-// Pure, DOM-free bingo game engine (90-ball and 75-ball). This is the algorithmic core of
+// Pure, DOM-free 75-ball bingo game engine. This is the algorithmic core of
 // the app (the bingo equivalent of the Darts app's bracket.js): every
 // mutation of a game goes through the functions here.
 //
@@ -9,28 +9,24 @@
 // and calling again yields the same ball.
 //
 // A game is played for a sequence of prizes ("stages", see patterns.js):
-// e.g. One Line → Two Lines → Full House for 90-ball, or patterns such as
-// Four Corners → Full Card for 75-ball. Each stage may have several winners
+// patterns such as Four Corners → Full Card, in the order the caller lined
+// them up. Each stage may have several winners
 // (a shared prize) before the caller moves on.
 
 import { shuffle, range } from "./util.js";
-import { GAME_TYPES } from "./patterns.js";
+import { TOTAL_BALLS } from "./patterns.js";
 
-export function createGame(number, type, stages, prizes = {}, rand) {
-  const def = GAME_TYPES[type];
-  if (!def) throw new Error(`createGame: unknown game type ${type}`);
-  // 90-ball prizes always run in the standard order; 75-ball patterns run
-  // in the order the caller lined them up (and may include custom ids).
-  const chosen = def.fixedOrder ? def.stages.filter((s) => stages.includes(s)) : [...new Set(stages)].filter(Boolean);
+// Stages may include custom pattern ids and "~n"-suffixed repeats.
+export function createGame(number, stages, prizes = {}, rand) {
+  const chosen = [...new Set(stages)].filter(Boolean);
   if (chosen.length === 0) throw new Error("createGame: at least one stage is required");
   return {
     number,
-    type,
-    total: def.total,
+    total: TOTAL_BALLS,
     stages: chosen,
     prizes: Object.fromEntries(chosen.map((s) => [s, prizes[s] || ""])),
     stageIndex: 0,
-    order: shuffle(range(1, def.total), rand),
+    order: shuffle(range(1, TOTAL_BALLS), rand),
     drawnCount: 0,
     winners: [], // { stage, ballCount, number, note }
     status: "playing", // playing -> complete
@@ -141,10 +137,13 @@ export function finishGame(game) {
 }
 
 // Compact record kept in the session history once a game ends.
+// `title` and `labels` (stage → display name) are set for games run from a
+// saved program (programs.js); they're optional.
 export function summarize(game) {
   return {
     number: game.number,
-    type: game.type,
+    title: game.title || null,
+    labels: { ...(game.labels || {}) },
     stages: game.stages.slice(),
     prizes: { ...game.prizes },
     calls: calledNumbers(game),
