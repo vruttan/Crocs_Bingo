@@ -3,7 +3,7 @@
 // offline — venue Wi-Fi only matters for AirPlay, not for calling.
 //
 // Bump CACHE_NAME on every deploy to bust old caches.
-const CACHE_NAME = "crocs-bingo-v6";
+const CACHE_NAME = "crocs-bingo-v7";
 
 const ASSETS = [
   "./",

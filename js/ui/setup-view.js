@@ -5,7 +5,8 @@
 //   game (with the pattern library picker and custom pattern editor
 //   overlays, driven by app.js's `ui`), and saving that line-up into a
 //   program.
-// Plus tonight's record in both.
+// Plus, in both, tonight's record, then pattern sync and app updates at the
+// bottom. One centred column, read top to bottom.
 
 import { el, mount, topBar, patternDiagram, maskDiagram } from "./render.js";
 import { t, stageName, stageLabel, gameTitle, getLanguage } from "../i18n.js";
@@ -57,8 +58,6 @@ export function renderSetup(root, state, app, ui) {
               ),
           games.length > 0 && el("button", { class: "secondary", type: "button", text: t("newSession"), onclick: () => app.newSession() }),
         ]),
-      ]),
-      el("div", { class: "setup-col" }, [
         syncCard(app, ui.sync),
         el("section", { class: "card" }, [
           el("p", { class: "muted small", text: t("keyboardHint") }),

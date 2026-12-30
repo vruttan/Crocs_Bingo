@@ -384,6 +384,7 @@ input[type="checkbox"] { width: 26px; height: 26px; accent-color: var(--lime); f
   .menu .settings-panel { grid-template-columns: 1fr; }
 }
 .setup-col, .settings-panel { display: flex; flex-direction: column; gap: 20px; }
+.setup { grid-template-columns: 1fr; max-width: 760px; }
 
 .card {
   background: var(--panel);
